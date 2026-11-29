@@ -1,13 +1,13 @@
 {
   "name": "w-screenctl",
-  "version": "1.0.72",
+  "version": "1.0.73",
   "main": "dist/w-screenctl.umd.js",
   "dependencies": {
     "@hapi/hapi": "^21.4.13",
     "joi": "^18.3.2",
-    "w-mousekey": "^1.0.89",
+    "w-mousekey": "^1.0.90",
     "w-playwright": "^1.0.7",
-    "wsemi": "^1.9.84"
+    "wsemi": "^1.9.85"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.32"
