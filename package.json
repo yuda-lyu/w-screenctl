@@ -1,16 +1,16 @@
 {
   "name": "w-screenctl",
-  "version": "1.0.75",
+  "version": "1.0.76",
   "main": "dist/w-screenctl.umd.js",
   "dependencies": {
     "@hapi/hapi": "^21.4.13",
     "joi": "^18.3.2",
-    "w-mousekey": "^1.0.92",
-    "w-playwright": "^1.0.7",
-    "wsemi": "^1.9.87"
+    "w-mousekey": "^1.0.93",
+    "w-playwright": "^1.0.8",
+    "wsemi": "^1.9.89"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.32"
+    "w-package-tools": "^1.1.33"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
