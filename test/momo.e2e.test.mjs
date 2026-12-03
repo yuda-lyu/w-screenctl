@@ -1,6 +1,8 @@
 // e2e：開 chrome 有頭 → 去 momo 首頁 → 截圖 → 驗證 → 清理
 //
-// 跟其他單元測試一起跑（mocha 自動撿到此檔）。
+// 預設不執行：本檔以「有頭之安裝版 Chrome」開「外部網站」（會跳出可見視窗、對外連線；Windows 上啟動瀏覽器根行程另有帳號鎖定風險）。
+// 檔名符合 `test/*.test.mjs` 而由 `npm test` 載入，但整檔只在環境變數 WSCREENCTL_E2E_REAL 恰為 '1' 時才跑，否則各案 pending 並印原因。
+// 請只在無人使用之桌面、可接受上述影響時開啟。
 // before/after hooks 確保不論 it 成敗都會關 chrome 與停 server。
 // 截圖以 buffer 在記憶體驗證大小，不落地（依專案 CLAUDE.md 全域規範）。
 //
@@ -16,6 +18,7 @@ import readBadPassword from 'w-playwright/test/tools/readBadPassword.mjs'
 import WScreenctl from '../src/WScreenctl.mjs'
 import ChromeManager from '../src/chromeManager.mjs'
 
+const ENV_REAL = 'WSCREENCTL_E2E_REAL' // 恰為 '1' 才跑本檔（不用 SCREENCTL_ 前綴：該前綴之變數會被其他測試檔清除）
 const PORT = parseInt(process.env.E2E_PORT || '8080', 10)
 const TARGET_URL = 'https://www.momoshop.com.tw/main/Main.jsp'
 const TOKEN = 'momo-e2e-test-token-0123456789' // 預設安全後所有端點（除 /health）須 Bearer token
@@ -57,6 +60,11 @@ describe('e2e: chrome 開→ momo →截圖→關', function() {
     let bad0 = null // Windows：啟動前之錯誤密碼次數
 
     before(async function() {
+        // 明示開啟之前什麼都不做：不讀錯誤密碼次數、不起服務、不啟動瀏覽器、不連外
+        if (process.env[ENV_REAL] !== '1') {
+            console.log(`    momo.e2e 略過：本檔以有頭之安裝版 Chrome 開啟外部網站，預設不執行；設 ${ENV_REAL}=1 才跑`)
+            this.skip()
+        }
         if (process.platform === 'win32') {
             const b = await readBadPassword()
             if (!b.ok || b.bad !== 0) {

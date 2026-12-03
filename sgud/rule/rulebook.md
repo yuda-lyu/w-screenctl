@@ -19,8 +19,10 @@
 | `test/tools/apiHarness.mjs` | 輔助 | — | api 測試共用:伺服器啟停、環境隔離(SCREENCTL_*／PORT／CHROME_USER_DATA)、假 HOME、console 攔截;`defaults()` 讓每個 `start()` 預設帶測試夾內之 `auditLogFile` |
 
 ```bash
-node C:/opensrcOper/tools/quiet-run.mjs --lock --name <名> -- node node_modules/mocha/bin/mocha.js --no-parallel test/unit-security.test.mjs test/api-security.test.mjs test/api-security-g.test.mjs --timeout 60000
+node node_modules/mocha/bin/mocha.js --no-parallel test/unit-security.test.mjs test/api-security.test.mjs test/api-security-g.test.mjs --timeout 60000
 ```
+
+(多套件同時作業之環境以其測試鎖工具包住上列指令.)
 
 | 規則 | 須長成什麼樣 | 盤點指令 | 站點全集與判準 | 測試 |
 |---|---|---|---|---|
@@ -69,7 +71,7 @@ node C:/opensrcOper/tools/quiet-run.mjs --lock --name <名> -- node node_modules
 
 ## 一之三、計時器相關之測試規則(TM-xx;2026-10-30,tm-screenctl)
 
-**規格正本**:`C:\opensrcOper\dspec\計時器相關函數之觀察回調與測試.md`(P1~P7)與全域技能 role-coder-for-test §8(細則 `references/timer-tests.md`);本節只記本套件的落地與站點全集,不重述規格.
+**規格正本**:自有套件之跨套件規格〈計時器相關函數之觀察回調與測試〉(P1~P7)與全域技能 role-coder-for-test §8(細則 `references/timer-tests.md`);本節只記本套件的落地與站點全集,不重述規格.
 
 **本套件特性**:被測的稽核寫入器(`createAuditLogger`)為**同步 append、無計時器**(`git grep -n "setTimeout\|setInterval" -- src/auditLog.mjs` 為空),故依規格「無計時器之函數:改等被測物事件,不為測試改 src」——**沒有新增任何 `opt.onTrace`**,對外行為與 JSDoc 未動.
 
@@ -94,7 +96,8 @@ node C:/opensrcOper/tools/quiet-run.mjs --lock --name <名> -- node node_modules
 | PW-02 送出之選項 | `channel:'chrome'`、`headless`(`opt.headless !== false`)、`ignoreDefaultArgs:['--enable-automation']`、`locale:'zh-TW'`、`viewport`、`deviceScaleFactor`(有 viewport 時)、`args` 原序(含 `--disable-features=Translate`,由 w-playwright 併入唯一一串;合併前即須含之,不依賴 Playwright 預設清單是否含 `Translate`);`userDataDir` 只解析相對路徑(`path.isAbsolute ? 原字串 : path.resolve`),絕對路徑原字串照交——與 Playwright 用戶端原本之處理相同(`coreBundle.js` `launchPersistentContext`),w-playwright 介面要求非空者為絕對路徑.合併後命令列恰一個 `--disable-features`、為最後一個元素、含 Playwright 預設＋守門＋`Translate` | 同上 | 判準:`wpw.setBrowserTypeForTest` 替身收到之合併選項;合併前之選項以測試端包裝 `wpw.launchChromiumPersistent`(記錄後照常轉呼叫)取得 | 同上;變異 M2(拿掉 channel)、M3(`ignoreDefaultArgs:true`)、M4(不轉絕對)、M5(拿掉 `Translate`)、M7(headless 反轉)、M8(絕對路徑亦 `path.resolve`)皆轉紅 |
 | PW-03 失敗通道 | 啟動失敗之錯誤為 w-playwright 之固定詞彙(`E_LAUNCH`「browser launch failed」、`E_LAUNCH_TIMEOUT`「browser launch timed out」、`E_ENV`、`E_PW_VERSION`、`E_LOGON_GUARD`);`chromeManager` 照舊以 `err.message` 記 `lastError`、`errClassify` 不改(逾時→`TIMEOUT`,其餘 `UNKNOWN`;**瀏覽器啟動即結束原由 Playwright 訊息 `Target … closed` 分類為 `CHROME_NOT_OPEN`/`after_recovery`,遷移後為 `UNKNOWN`/`never`**,已載於 README);本套件不傳 `funLog`(不輸出 Playwright 原錯誤;〈診斷輸出與遮罩〉D1 例外、D2);不支援之環境變數只擋「需啟動」者(新開、`replace`),已開啟而重用者照常.**已知限制**:`W_PLAYWRIGHT_LOGON_GUARD` 開啟時 w-playwright 把同行程之非 headless shell 啟動排入同一佇列(`_launchCore.mjs` `withLogonLock`);本套件 `_launch` 之 20 秒期限與 30 秒寬限不知佇列,排隊中之啟動可能於本套件回報逾時後才真正發生(其 context 由逾時路徑之 `launchP.then(ctx.close)` 關閉),排隊後之守門拒絕亦被逾時訊息蓋過.單一 `ChromeManager` 已以 `_opLock` 序列化,只在同行程多個管理器或單次啟動逾 50 秒時出現;不改(屬 w-playwright 之佇列設計,外審 terra F2) | `rg -n "funLog" src`(應 0) | `_launch` 之 catch 一處=已套 | `unit-chromeLaunch`(`E_LAUNCH`、`E_LAUNCH_TIMEOUT`、`E_ENV` ×2、已開啟後設 `PWDEBUG` 之 reuse／replace)、`api-chromeLaunch` PW-03(HTTP 回應表:一般、逾時、啟動即結束;`PWDEBUG`) |
 | PW-04 真路徑接線 | 至少一案以替身之 `next({ ...o, channel: undefined, headless: true })` 交回 w-playwright 真啟動受管之 headless shell(非真 Chrome/Edge/完整 Chromium,不觸發 LogonUser),驗 `/chrome/open`→頁面截圖 PNG→`DELETE /chrome`;未安裝 headless shell 時 skip(略過不算通過) | — | `api-chromeLaunch` PW-04 一處=已套 | `api-chromeLaunch` |
-| PW-05 真 Chrome 測試之紀律 | 會啟動真 Chrome／Edge／完整 Chromium 之測試檔每檔最多啟動一次(`before` 起、`after` 關,it 失敗或重試不再啟動);`after` 以測試持有之 `ChromeManager`(經 `WScreenctl({ chromeManager })` 傳入)之 `shutdown` 確實關閉後才停服務,清理失敗不吞掉;Windows 啟動前以 `w-playwright/test/tools/readBadPassword.mjs` 讀錯誤密碼次數,不可讀或非 0 即略過整檔;關閉後再讀須不變——末案於流程中斷言(並斷言確有啟動成功),`after` 另於「嘗試過啟動」時一律再比對;只在主控以守門監看之時段執行(agent 不自跑) | `rg -n "chrome/open\|readBadPassword" test/momo.e2e.test.mjs` | 站點=`momo.e2e`(唯一真 Chrome 測試)=已套 | `momo.e2e`(2026-11-13 未跑,`--dry-run` 載入 4 案) |
+| PW-05 真 Chrome 測試之紀律 | 會啟動真 Chrome／Edge／完整 Chromium 之測試檔**預設不執行**(須環境變數明示開啟,見 PW-06);開啟後每檔最多啟動一次(`before` 起、`after` 關,it 失敗或重試不再啟動);`after` 以測試持有之 `ChromeManager`(經 `WScreenctl({ chromeManager })` 傳入)之 `shutdown` 確實關閉後才停服務,清理失敗不吞掉;Windows 啟動前以 `w-playwright/test/tools/readBadPassword.mjs` 讀錯誤密碼次數,不可讀或非 0 即略過整檔;關閉後再讀須不變——末案於流程中斷言(並斷言確有啟動成功),`after` 另於「嘗試過啟動」時一律再比對;只在主控以守門監看之時段執行(agent 不自跑) | `rg -n "chrome/open\|readBadPassword\|WSCREENCTL_E2E_REAL" test/momo.e2e.test.mjs` | 站點=`momo.e2e`(唯一真 Chrome 測試)=已套 | `momo.e2e`(真 Chrome 未跑;開啟路徑以替身驗接線,見 PW-06) |
+| PW-06 預設全套不開有頭／安裝版瀏覽器、不外連 | 預設 `npm test`(含 mocha 平行 worker 與測試起之子行程):有頭瀏覽器 0 次、安裝版瀏覽器(Chrome／Edge／完整 Chromium)0 次、非本機連線 0 次.驗本套件邏輯者一律用替身(`wpw.setBrowserTypeForTest`;系統級／Chrome 用 `opt.backend`、`opt.chromeManager`),需真瀏覽器者以 `next({ ...o, channel: undefined, headless: true })` 改走受管 headless shell;驗「某情況應拒絕而不啟動」之案亦裝替身並斷言啟動 0 次(判定失效時不會啟動安裝版 Chrome).本質須有頭真 Chrome／外部網站者,整檔以 `WSCREENCTL_E2E_REAL` **恰為 `'1'`** 開啟,否則 `before` 第一步即印原因並 `this.skip()`(開啟前不讀錯誤次數、不起服務;變數不用 `SCREENCTL_` 前綴,該前綴會被其他測試檔清除) | 靜態:`rg -n "headless\|channel\|launchChromium\|setBrowserTypeForTest\|\.open\(\|chrome/open\|https?://" test`.實證(於套件根):先 `node test/tools/launchGuardSelftest.mjs`;再設 `npm_config_node_options=--import=./test/tools/launchGuard.mjs`、`LAUNCH_GUARD_LOG=<暫存紀錄檔>` 跑 `npm test`;最後 `node test/tools/launchGuard.mjs --report <紀錄檔>` 須離開碼 0(攔下 0、瀏覽器啟動僅受管 headless shell、非本機連線 0、瀏覽器 net-log 無非本機請求) | 瀏覽器啟動站點全集(測試):`momo.e2e`(有頭安裝版＋外部網站=明示開啟,已套)、`api-chromeLaunch`(替身;PW-04 一次受管 headless shell=已套)、`unit-chromeLaunch`(全替身=已套)、`chromeManager`(注入假 context;shutdown 後 open 一案裝替身=已套)、`api-audit`(`opt.chromeManager` 替身=已套);`api-security`、`api-security-g`、`bootRoutes` 用內建 ChromeManager 但不送能走到啟動之 `/chrome/open`(僅預檢或被閘門擋下者)=刻意不套替身.`api-security` R01 之一次連線目標為本機網卡位址(不出本機)=不算外連 | `momo.e2e` 開關(未設、`''`、`'0'`、`'true'`、`' 1'` → 4 pending、替身 0 呼叫;`'1'` → 4 passing,以替身收到 `channel:'chrome'`、`headless:false`、`goto` 目標網址);`chromeManager` shutdown 案(拿掉 `shuttingDown` 判定之變異轉紅、瀏覽器啟動 0) |
 
 **破壞性變更**:命令列之 `--disable-features` 由「只有本套件之 `Translate`(Playwright 預設 18 項整串失效)」改為「Playwright 預設＋`AutofillAiWalletPrivatePasses`＋`Translate`」;啟動失敗之 `error` 改為固定詞彙(瀏覽器啟動即結束之 `code`/`retry` 由 `CHROME_NOT_OPEN`/`after_recovery` 改為 `UNKNOWN`/`never`);`PWDEBUG`(inspector)、`SELENIUM_REMOTE_URL` 時需啟動之 `/chrome/open` 失敗.詳 README〈Upgrade Notes〉.
 
@@ -107,9 +110,10 @@ node C:/opensrcOper/tools/quiet-run.mjs --lock --name <名> -- node node_modules
 | `src/auditLog.mjs`、操作紀錄／`enableSystem` 之設定與閘門 | `unit-audit`、`api-audit`、`api-security-g`、`unit-security`、`api-security` |
 | `src/security.mjs`、`src/WScreenctl.mjs` 之閘門/路由標記、`g.mjs` | `unit-security`、`api-security`、`api-security-g`、`unit-audit`、`api-audit`、`bootRoutes`(路由數) |
 | `src/routeFactory.mjs`、`src/schemas.mjs`、`src/util/*` | 對應 unit(`routeFactory`、`errClassify`、`keyAlias`、`chromeRss`)+ `api-security`(確認 400 VALIDATION 判斷仍成立) |
-| `src/chromeManager.mjs`、`src/backend/*` | `chromeManager`、`chromeRss`、`unit-chromeLaunch`、`api-chromeLaunch`(PW-04 真啟動 headless shell 一次);有頭/真 Chrome 流程另見 `momo.e2e.test.mjs` |
+| `src/chromeManager.mjs`、`src/backend/*` | `chromeManager`、`chromeRss`、`unit-chromeLaunch`、`api-chromeLaunch`(PW-04 真啟動 headless shell 一次);有頭/真 Chrome 流程另見 `momo.e2e.test.mjs`(預設略過) |
+| 新增／修改會啟動瀏覽器或對外連線之測試(含 `test/tools/launchGuard*.mjs`) | 該測試檔 + PW-06 之實證指令 |
 | 升級 `w-playwright`(或改動啟動選項、`toolg/gDistRollup.mjs` 之 external) | `unit-chromeLaunch`、`api-chromeLaunch`、`chromeManager` + PW-01 盤點指令;真 Chrome 之 `momo.e2e` 由主控於守門監看下另排 |
 | 升級 `@hapi/hapi`(或改動請求生命週期擴充點之註冊) | `unit-security`、`api-security`、`api-audit`、`api-security-g`、`bootRoutes` + 其餘非瀏覽器測試(Hapi 在 `onRequest` 之前先行驗證〔SEC-14〕之類變動,只會在真 Hapi 的 api 測試現形) |
 | 新增/修改路由 | `bootRoutes`(EXPECTED 表)+ `api-security` R03(自動列舉全路由,新路由不需改測試即被驗)+ `api-audit`(路由表須與摘要登錄表、案例表一致:新路由必須登錄摘要並補案例) |
 
-`momo.e2e.test.mjs`:以 `opt.headless:false` 開有頭視窗並連外網;依主控規範(本機有人使用不得跳視窗)agent 不自行執行,由主控或使用者於適當環境跑.
+`momo.e2e.test.mjs`:以 `opt.headless:false` 開有頭視窗並連外網;**預設略過**,只在 `WSCREENCTL_E2E_REAL=1` 時跑(PW-06).agent 不自行開啟,由主控或使用者於無人使用之桌面跑.

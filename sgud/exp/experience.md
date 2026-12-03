@@ -46,7 +46,7 @@
 - **`mock.timers` 只假造 `Date` 即可驗「耗時 ms」**:Hapi 以 `Date.now()` 記 `received`／`responded`,handler 以閘門停住、測試推進 250 ms 後放行 → `ms === 250`;socket 逾時、看門狗等真實計時器不受影響(看門狗須用模組載入時保存之 `setTimeout`).
 - **`loadPreload` 的環境變數不可用 `SCREENCTL_` 開頭**:`api-security-g` 的 `cleanEnv` 與 `apiHarness.clearEnv` 會清掉 `SCREENCTL_*`,子行程(`node g.mjs`)就收不到負載;故不用 `SCREENCTL_`.
 - **負載執行器來源與環境變數(2026-10-30 起)**:`test/tools/loadTrial.mjs`＋`loadPreload.mjs` 自 wsemi(≥1.9.33)`test/tools/` **兩檔同時整份複製**,不各自修改(原複製自 w-mousekey、環境變數 `LT_*`,已汰換);環境變數統一 `WSEMI_LT_LAG`／`WSEMI_LT_PROBE`／`WSEMI_LT_DIAG`,測試之清環境變數處只清 `SCREENCTL_*`／`PORT`／`CHROME_USER_DATA`,不會清掉 `WSEMI_LT_*`.升版時以 `cmp node_modules/wsemi/test/tools/loadTrial.mjs test/tools/loadTrial.mjs`(與 `loadPreload.mjs`)驗位元組全等.與舊版差異:不退出失敗鍵 `(mocha did not exit)`;`--run-max` 預設 900 秒(單次逾 15 分須明給 `--run-max 0` 或更大值);`--exit-grace` 即 `--hang-sec`.
-- **`momo.e2e` 含於 `npm test` 的 glob**(`test/*.test.mjs`),會開有頭 Chrome 並連外網;跑全套前先確認桌面無人操作(`quser` 的閒置時間),否則排除該檔另跑.
+- **`momo.e2e` 含於 `npm test` 的 glob**(`test/*.test.mjs`),會開有頭 Chrome 並連外網;跑全套前先確認桌面無人操作(`quser` 的閒置時間),否則排除該檔另跑.(2026-12-04 起預設略過,不必再排除,見下節.)
 
 ## 升 @hapi/hapi 21.4.13:Host 先行驗證之調適(2026-11-12 ds-scr;規則見 rulebook〈SEC-14〉)
 
@@ -72,3 +72,14 @@
 - **真瀏覽器 e2e 之清理**:`DELETE /chrome` 失敗被吞掉再 `server.stop()` 會留下 Chrome;以 `WScreenctl({ chromeManager })` 傳入測試持有之實例,`after` 先 `shutdown()`(排空佇列並等關閉)再停服務。事後讀錯誤次數放 `after`(以「嘗試過啟動」為條件),末案可能因 `before` 失敗而不執行(外審 terra F5、F6)。
 - **錯誤字樣改為固定詞彙**:w-playwright 不把 Playwright 原錯誤附在對外錯誤上(只交 `funLog`);本套件不傳 `funLog`,服務端 console 與 HTTP `error` 皆只見 `browser launch failed` 等。`errClassify` 之 `/timeout|timed?\s?out/` 仍把 `browser launch timed out` 判為 `TIMEOUT`。
 - **`npm pack` 檔數**:`.npmignore` 已移除(`ebd0010`),打包含 `test/`、`docs/`;舊 state 之「26 檔」已過時。
+
+## 預設全套不開有頭／安裝版瀏覽器、不外連(2026-12-04 sc859;規則見 rulebook〈PW-06〉)
+
+- **「預設不做」要在 `before` 第一步擋**:`momo.e2e` 之 `this.skip()` 放在讀錯誤密碼次數、起服務之前;開關只認恰為 `'1'`.變數名避開 `SCREENCTL_` 前綴(測試之清環境會刪掉).
+- **靠產品判定「不會啟動」之案也要裝替身**:`chromeManager` 之「shutdown 後 open 被拒」原本沒有替身,判定一旦退化就會啟動安裝版 Chrome;裝 `setBrowserTypeForTest` 並斷言啟動 0 次,拿掉判定之變異只讓該案轉紅.
+- **修前紅之安全作法**:以「替身預載＋守門」跑**原版** `momo.e2e`,4 案全過,替身記到 `channel:'chrome'`、`headless:false`、`goto` 外部網址——不啟動任何瀏覽器即證明原本預設會做什麼.
+- **守門掛法**:`--import=./test/tools/launchGuard.mjs`;跑全套以環境變數 `npm_config_node_options` 傳,只進 npm script 內之行程(mocha、worker、`node g.mjs` 子行程皆繼承),不影響 npm 本身.
+- **守門實作之陷阱**:①攔子行程掛在 `ChildProcess.prototype.spawn`(`spawn`／`exec`／`execFile`／`fork` 皆經此),不包 `execFile` 本身——它有 `util.promisify.custom`,包錯會改變回傳形狀;同步版另包並 `syncBuiltinESMExports()`.②攔 `net.Socket.prototype.connect` 要**同步拋錯**;回傳一個沒連線的 socket 時,`tls.connect` 後續 `setServername` 因無 handle 拋出無關之 `TypeError`.
+- **瀏覽器自身之網路 node 攔不到**:放行之 headless shell 另加 `--host-resolver-rules` 與 `--log-net-log`.net-log 對 `about:blank` 沒有任何網址,「0 筆」不能直接當證據,須以正向對照(連本機網址與 `.invalid` 網址)確認記得到.
+- **npm 12 之 `npm pack --json`** 回傳以套件名為鍵之物件(非陣列).
+- **匯出形狀**:`src/WScreenctl.mjs` 具名＋預設匯出並存,UMD 之 `require()` 取得物件(函式在 `.default`);純 Node `import X from 'w-screenctl'` 亦為物件.首次發布起即如此,未改(屬產品／建置行為).

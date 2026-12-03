@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
 
 // 注入 fake context，避開真 chromium。模擬 Playwright context 的關鍵介面：
@@ -108,12 +109,25 @@ describe('ChromeManager', () => {
     })
 
     it('shutdown 後 open 立即被拒，error 帶 chromeState=closed', async () => {
-        const m = new ChromeManager()
-        await m.shutdown()
-        await assert.rejects(
-            () => m.open({ userDataDir: './user_data' }),
-            (err) => err.chromeState === 'closed' && /shutdown_in_progress/.test(err.message),
-        )
+        // 以替身取代 BrowserType：本案所驗之拒絕一旦失效，open 會走到啟動——未裝替身時啟動的是安裝版 Chrome
+        let launches = 0
+        const fake = async () => {
+            launches++
+            throw new Error('fake BrowserType: must not be launched')
+        }
+        const restore = wpw.setBrowserTypeForTest({ launch: fake, launchPersistentContext: fake })
+        try {
+            const m = new ChromeManager()
+            await m.shutdown()
+            await assert.rejects(
+                () => m.open({ userDataDir: './user_data' }),
+                (err) => err.chromeState === 'closed' && /shutdown_in_progress/.test(err.message),
+            )
+            assert.equal(launches, 0, '被拒之 open 不得走到啟動')
+        }
+        finally {
+            restore()
+        }
     })
 
     it('queue 序列化：lifecycle 操作排隊', async () => {
