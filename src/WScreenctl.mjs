@@ -7,7 +7,7 @@ import { normalizeKey } from './util/keyAlias.mjs'
 import bkLinux from './backend/bkLinux.mjs'
 import bkWin from './backend/bkWin.mjs'
 import ChromeManager from './chromeManager.mjs'
-import { systemRoute, chromeRoute, lifecycleRoute, errResponse } from './routeFactory.mjs'
+import { systemRoute, chromeRoute, lifecycleRoute } from './routeFactory.mjs'
 import * as S from './schemas.mjs'
 import { resolveSecurity, createGate, describeSecurity, persistToken } from './security.mjs'
 import { createAuditLogger, summarizeParams } from './auditLog.mjs'
@@ -498,5 +498,6 @@ async function WScreenctl(opt = {}) {
 }
 
 
-export { errResponse }
+// 只用預設匯出:入口一旦另有具名匯出,rollup 建出之 UMD 即改為 `{ default, … }` 物件,
+// `require('w-screenctl')` 與純 Node 之 `import WScreenctl from 'w-screenctl'` 皆拿不到函式
 export default WScreenctl

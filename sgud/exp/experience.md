@@ -82,4 +82,12 @@
 - **守門實作之陷阱**:①攔子行程掛在 `ChildProcess.prototype.spawn`(`spawn`／`exec`／`execFile`／`fork` 皆經此),不包 `execFile` 本身——它有 `util.promisify.custom`,包錯會改變回傳形狀;同步版另包並 `syncBuiltinESMExports()`.②攔 `net.Socket.prototype.connect` 要**同步拋錯**;回傳一個沒連線的 socket 時,`tls.connect` 後續 `setServername` 因無 handle 拋出無關之 `TypeError`.
 - **瀏覽器自身之網路 node 攔不到**:放行之 headless shell 另加 `--host-resolver-rules` 與 `--log-net-log`.net-log 對 `about:blank` 沒有任何網址,「0 筆」不能直接當證據,須以正向對照(連本機網址與 `.invalid` 網址)確認記得到.
 - **npm 12 之 `npm pack --json`** 回傳以套件名為鍵之物件(非陣列).
-- **匯出形狀**:`src/WScreenctl.mjs` 具名＋預設匯出並存,UMD 之 `require()` 取得物件(函式在 `.default`);純 Node `import X from 'w-screenctl'` 亦為物件.首次發布起即如此,未改(屬產品／建置行為).
+- **匯出形狀**:`src/WScreenctl.mjs` 具名＋預設匯出並存,UMD 之 `require()` 取得物件(函式在 `.default`);純 Node `import X from 'w-screenctl'` 亦為物件.首次發布起即如此,當輪未改(sc860 已改,見下節).
+
+## 套件匯出形狀(2026-12-04 sc860;規則見 rulebook〈EXP-01〉)
+
+- **rollup `exports:'auto'` 之結果由入口之匯出決定**:只有預設匯出 → UMD 為 `module.exports=factory(...)`(`require` 得函式);多一個具名匯出 → `factory(exports,...)`(得 `{ default, … }` 物件).建置警告「using named and default exports together」即此訊號,不可忽略.
+- **只改 src 不夠**:`main` 指向 `dist/`,須重建 dist;守門測試因此分兩層(原始碼入口之匯出鍵＋ dist 主入口之 `require`／`import`),只改一邊的變異各只由一層抓到.
+- **舊版 `import { errResponse } from 'w-screenctl'` 在純 Node 本就 `SyntaxError`**(cjs-module-lexer 讀不出 UMD 之具名匯出);只有 `require(...).errResponse` 與 `.default.errResponse` 走得通.寫〈Breaking changes〉前先實測,不照推想列.
+- **乾淨目錄驗包須防向上解析**:乾淨目錄若位於本庫樹下(`./tmp/`),缺相依會悄悄解析到本庫之 `node_modules`;以 `--import` 掛 `module.registerHooks` 守門(解析到沙箱外即拋),並以「本庫才有之套件(`mocha`)須被擋」做正向對照.安裝用 `npm install <tgz> --offline`(快取足夠即不對外).
+- **Playwright 預設停用清單隨版本改變**:1.65.1 之清單不含 `Translate`(舊版含),README 不寫版號與項數,`Translate` 一律由本套件自給(rulebook PW-02).

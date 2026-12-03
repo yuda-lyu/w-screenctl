@@ -103,10 +103,19 @@ node node_modules/mocha/bin/mocha.js --no-parallel test/unit-security.test.mjs t
 
 **dist 檢查**(發布前;測試不建置 dist):以副本並指定 cwd 執行 `toolg/gDistRollup.mjs`,建出之 `dist/w-screenctl.umd.js` 須 `require("playwright")`／`require("playwright-core")` 0 處、`require("w-playwright")` ≥1;2026-11-13 已以此法實跑並由 dist 正式入口經替身驗接線(恰一串、含守門與 `Translate`).
 
+## 一之五、套件匯出形狀規則(EXP-xx;2026-12-04,sc860)
+
+**背景**:`main` 為 rollup 建出之 UMD(`dist/w-screenctl.umd.js`);入口同時有預設與具名匯出時,`require()` 與純 Node 之 `import X from` 取得 `{ default, … }` 物件而非函式,與 README〈程式內呼叫〉不符.自有套件不留舊版相容(破壞性變更記 README〈Upgrade Notes〉之〈Breaking changes〉).**單一擁有者**:`src/WScreenctl.mjs` 末列.
+
+| 規則 | 須長成什麼樣 | 盤點指令 | 站點全集與判準 | 測試 |
+|---|---|---|---|---|
+| EXP-01 套件入口只有預設匯出(啟動函式) | `src/WScreenctl.mjs` 僅 `export default WScreenctl`,不得另有具名匯出(含 re-export);`require('w-screenctl')`、純 Node `import X from 'w-screenctl'` 直接得函式,無 `.default` 中介層.其他 `src` 模組自身之具名匯出不受此限(非套件入口),但不得經入口轉出 | `git grep -n --untracked "^export" -- src/WScreenctl.mjs`(應恰 1 列);改入口或建置設定後重建 `dist` 再跑測試 | 套件入口=1(`WScreenctl.mjs`)=已套;`src/backend/*`、`chromeManager.mjs` 之單一預設匯出與其他模組之具名匯出=不套(非入口;同一檔內混用兩種匯出者僅原入口一處) | `unit-exports`(原始碼入口鍵恰 `['default']`;`main` 之 `require`／`import` 得函式);變異:還原 `export { errResponse }`、另加具名匯出、只改 src 未重建、dist 未重建,皆由對應案抓到 |
+
 ## 二、改動範圍 → 測試檔對照表
 
 | 改動 | 必跑 |
 |---|---|
+| `src/WScreenctl.mjs` 之匯出、`toolg/gDistRollup.mjs`、`package.json` 之 `main` | `unit-exports`(改入口後先重建 `dist`) |
 | `src/auditLog.mjs`、操作紀錄／`enableSystem` 之設定與閘門 | `unit-audit`、`api-audit`、`api-security-g`、`unit-security`、`api-security` |
 | `src/security.mjs`、`src/WScreenctl.mjs` 之閘門/路由標記、`g.mjs` | `unit-security`、`api-security`、`api-security-g`、`unit-audit`、`api-audit`、`bootRoutes`(路由數) |
 | `src/routeFactory.mjs`、`src/schemas.mjs`、`src/util/*` | 對應 unit(`routeFactory`、`errClassify`、`keyAlias`、`chromeRss`)+ `api-security`(確認 400 VALIDATION 判斷仍成立) |
