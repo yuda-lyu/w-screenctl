@@ -8,8 +8,25 @@ An operator for chrome or system in nodejs.
 [![npm download](https://img.shields.io/npm/dm/w-screenctl.svg)](https://npmjs.org/package/w-screenctl) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-screenctl.svg)](https://www.jsdelivr.com/package/npm/w-screenctl)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-screenctl/WScreenctl.html).
+## 定位
+以HTTP API操控Chrome與桌面滑鼠鍵盤及截圖之服務
+
+## 何時用 / 不適用
+- 適用:讓 AI agent 或外部腳本經 HTTP 開啟、操作並截圖本機 Chrome
+- 適用:以同一組 HTTP API 操控桌面滑鼠、鍵盤與整螢幕截圖(可用 `enableSystem: false` 關閉)
+- 適用:常駐為服務,以 Bearer token 驗證並記錄操作(`auditLog`)
+- 不適用:在自己的 Node.js 程式內直接操控滑鼠鍵盤或做影像比對,請用 `w-mousekey`(僅 Windows)
+- 不適用:只需在程式內啟動 Playwright 瀏覽器,請用 `w-playwright`
+- 不適用:多分頁或多瀏覽器並行(僅支援單一 Chrome、單一 page)
+
+## API 一覽
+<!-- wpt:api:start files=WScreenctl.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WScreenctl | [opt], [opt.port], [opt.fdUserData], [opt.host], [opt.token], [opt.tokenFile], [opt.enableEvaluate], [opt.enableSystem], [opt.auditLog], [opt.auditLogFile], [opt.auditLogMaxBytes], [opt.auditLogKeep], [opt.allowedOrigins], [opt.backend], [opt.chromeManager], [opt.allowedHosts] | 啟動 w-screenctl 服務，對外提供 REST API 控制作業系統桌面（滑鼠、鍵盤、截圖）與 Chrome 瀏覽器 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -45,6 +62,26 @@ sudo dnf install xdotool ImageMagick
 5. **守門參數（一律加入，無法關閉）**：Windows 上 Chrome 153 起，每啟動一個新的瀏覽器根行程，即以無效密碼替目前使用者呼叫一次 `LogonUser`（安全性紀錄 4625、錯誤密碼次數 +1；本機原則常為 10 分鐘內 10 次即鎖定帳號）；停用 Chromium 功能 `AutofillAiWalletPrivatePasses` 即不再發生。Chromium 對多個 `--disable-features` 只取最後一個，故 `w-playwright` 於每次啟動之命令列**恰給一個** `--disable-features`，其值為「Playwright 預設清單、`AutofillAiWalletPrivatePasses`、本套件自給之 `Translate`」之去重聯集（`Translate` 不論該版 Playwright 之預設清單是否本即含之，去重後只出現一次）。
 6. **不支援之環境變數**：`PWDEBUG`（inspector 模式）、`SELENIUM_REMOTE_URL` 會使守門參數失效，設定時凡需啟動 Chrome 之 `/chrome/open`（尚未開啟，或 `mode: 'replace'`）一律失敗（`error`：`unsupported environment: PWDEBUG` 等；`replace` 時舊頁已先關閉）；已開啟而重用者不啟動，照常回應。
 7. **選用之執行期登入守門**：環境變數 `W_PLAYWRIGHT_LOGON_GUARD=1` 時，`w-playwright` 於每次啟動 Chrome 前讀目前 Windows 使用者之錯誤密碼次數，≥1、帳號已鎖或讀不到即拒絕（`error`：`logon guard: …, launch refused`）。預設關，供須於啟動「之前」擋下之環境（如連動測試）使用；**只應在 Windows 開啟**——非 Windows 讀不到此計數，開啟後每次啟動 Chrome 皆被拒絕。細節見 `w-playwright` 之 README。
+
+## 用法
+下例啟動服務、查詢 Chrome 狀態後關閉;`enableSystem: false` 使桌面滑鼠鍵盤與整螢幕截圖端點停用,不會操作桌面。
+
+```alias
+import crypto from 'crypto'
+import WScreenctl from 'w-screenctl'
+
+let token = crypto.randomBytes(32).toString('base64url')
+
+let server = await WScreenctl({ port: 18764, token, auditLog: false, enableSystem: false })
+
+let res = await fetch(`http://127.0.0.1:${server.info.port}/chrome`, {
+    headers: { Authorization: `Bearer ${token}` },
+})
+console.log(await res.json())
+// => { state: 'closed' }
+
+await server.stop({ timeout: 5000 })
+```
 
 ## Upgrade Notes
 
@@ -1038,3 +1075,6 @@ schtasks /delete /tn "screenctl-api" /f
 - 程序異常結束時，每 1 分鐘自動重試，最多 999 次
 - 若要綁定特定使用者：在 `<LogonTrigger>` 加 `<UserId>DESKTOP-XXX\username</UserId>`
 - 若要改成「開機觸發」（無人登入時）：`<LogonTrigger>` 換成 `<BootTrigger>`，但會失去 desktop（系統級 mouse/keyboard 失效）
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-screenctl/WScreenctl.html).
