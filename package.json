@@ -1,12 +1,12 @@
 {
   "name": "w-screenctl",
-  "version": "1.0.94",
+  "version": "1.0.95",
   "description": "以HTTP API操控Chrome與桌面滑鼠鍵盤及截圖之服務",
   "main": "dist/w-screenctl.umd.js",
   "dependencies": {
     "@hapi/hapi": "^21.4.14",
     "joi": "^18.3.2",
-    "w-mousekey": "^1.0.111",
+    "w-mousekey": "^1.0.112",
     "w-playwright": "^1.0.14",
     "wsemi": "^1.9.112"
   },
