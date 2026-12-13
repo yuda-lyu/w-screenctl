@@ -1,6 +1,8 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import { errText } from './util/errText.mjs'
 
 
 // 操作紀錄（audit log）：每次經 HTTP 之控制動作與每次被閘門拒絕之請求，各記一行 JSON（JSONL）。
@@ -11,6 +13,8 @@ import path from 'path'
 export const DEFAULT_AUDIT_MAX_BYTES = 5 * 1024 * 1024
 export const DEFAULT_AUDIT_KEEP = 5
 
+const MIN_SECRET_LENGTH = 8 // 登錄為須清除之機密之最短長度：更短者不處理（避免誤傷一般字樣）
+const REDACTED = '<redacted>' // 機密清除後之字樣
 const MAX_PATH = 200 // 端點路徑（使用者可控，截斷）
 const MAX_SEGMENT = 24 // 未註冊路徑中，超過此長度的片段視為可能含機敏值而遮蔽
 const MAX_URL = 300
@@ -316,12 +320,11 @@ export function createAuditLogger(cfg, deps = {}) {
     const maxBytes = cfg.maxBytes === undefined ? DEFAULT_AUDIT_MAX_BYTES : cfg.maxBytes
     const keep = cfg.keep === undefined ? DEFAULT_AUDIT_KEEP : cfg.keep
     const tmpFile = `${file}.rotating`
-    const secretForms = []
+    // 須自紀錄清除之機密：長度不足 8 者不處理（避免誤傷一般字樣）；以 { value, label } 登錄，使清除後之字樣維持 <redacted>
+    const secrets = []
     for (const s of Array.isArray(cfg.redact) ? cfg.redact : []) {
-        if (typeof s !== 'string' || s.length < 8) continue
-        secretForms.push(s)
-        const esc = JSON.stringify(s).slice(1, -1)
-        if (esc !== s) secretForms.push(esc)
+        if (typeof s !== 'string' || s.length < MIN_SECRET_LENGTH) continue
+        secrets.push({ value: s, label: REDACTED })
     }
     let failing = false
     let dirty = false // 前一次 append 失敗（可能留下半行）
@@ -332,18 +335,15 @@ export function createAuditLogger(cfg, deps = {}) {
         if (failing) return
         failing = true
         try {
-            warn(`[audit] cannot write audit log "${file}": ${err && err.message ? err.message : String(err)} (control actions keep working; this warning is not repeated until a write succeeds)`)
+            warn(`[audit] cannot write audit log "${file}": ${errText(err)} (control actions keep working; this warning is not repeated until a write succeeds)`)
         }
         catch {}
     }
 
-    const scrub = (line) => {
-        let out = line
-        for (const f of secretForms) {
-            if (out.includes(f)) out = out.split(f).join('<redacted>')
-        }
-        return out
-    }
+    // 機密清除（wsemi maskDiagText）：只遮已登錄之機密（credPatterns:false，不套用憑證樣式而改寫紀錄之一般文字），
+    // 涵蓋原文、JSON 跳脫形（含 JSON 字串內再嵌 JSON 之兩層）、百分比編碼十六進位大小寫不分；未登錄任何機密時原樣
+    // 前提：maskDiagText 對超過 20000 字元之輸入會截斷（接 …(len=N)），而一筆紀錄之各欄皆有上限（最壞約數千字元，見 unit-audit 之長度前提案）
+    const scrub = (line) => (secrets.length > 0 ? maskDiagText(line, secrets, { credPatterns: false }) : line)
 
     const rotate = () => {
         fsApi.rmSync(tmpFile, { force: true }) // 前次異常中斷殘留者

@@ -669,6 +669,21 @@ describe('api-security：預設安全', function() {
             await assert.rejects(rawRequest({ port: P_GEN, path: '/health' }), (e) => e.code === 'ECONNREFUSED')
         })
 
+        it('R09 tokenFile 無法寫入（父路徑為一般檔，ENOTDIR）→ 拒絕啟動、訊息帶實際原因與路徑而非「他行程已建立」、不佔用 port', async () => {
+            await stopAll()
+            const blocker = path.join(fdTmp, 'blocker.file')
+            fs.writeFileSync(blocker, 'x')
+            const f = path.join(blocker, 'sub', 'x.token')
+            await assert.rejects(start({ port: P_GEN, tokenFile: f }), (e) => {
+                assert.equal(e.code, 'SCREENCTL_CONFIG')
+                assert.ok(e.message.includes(path.resolve(f)), `訊息應含 tokenFile 路徑：${e.message}`)
+                assert.match(e.message, /ENOTDIR/, `訊息應帶實際原因：${e.message}`)
+                assert.ok(!/another process/.test(e.message), `非 EEXIST 不得謊稱他行程已建立：${e.message}`)
+                return true
+            })
+            await assert.rejects(rawRequest({ port: P_GEN, path: '/health' }), (e) => e.code === 'ECONNREFUSED')
+        })
+
         it('R09 已存在之 tokenFile 被沿用（不覆寫）', async () => {
             await stopAll()
             const fixed = 'file-token-0123456789abcdef-AAA'

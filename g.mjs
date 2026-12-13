@@ -18,7 +18,7 @@ const USAGE = `Usage: node g.mjs [options]
   --audit-log-file <path> audit log location (default ~/.w-screenctl/audit-<port>.jsonl; env SCREENCTL_AUDIT_LOG_FILE; size/rotation: SCREENCTL_AUDIT_LOG_MAX_BYTES, SCREENCTL_AUDIT_LOG_KEEP)
   -h, --help              show this help
 
-Token: env SCREENCTL_TOKEN, or a token file, or generated at startup (loopback only). Port: env PORT (default 7000).`
+Token: env SCREENCTL_TOKEN, or a token file, or generated at startup (loopback only). Port: env PORT (default 7000; a given but invalid value refuses to start).`
 
 let values
 try {

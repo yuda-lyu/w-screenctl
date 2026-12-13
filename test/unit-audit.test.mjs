@@ -559,6 +559,126 @@ describe('unit-audit', function() {
             assert.equal(JSON.parse(raw.trim()).path, '/probe/<redacted>')
         })
 
+        // ── SC4（rulebook〈AUD-09〉）：機密清除改用 wsemi maskDiagText（只遮已登錄之機密，輸出仍為 <redacted>）──
+        // 修前為手寫之「原文＋一層 JSON 跳脫」兩種形式；修後另涵蓋 JSON 字串內再嵌 JSON 之兩層跳脫、百分比編碼十六進位大小寫不分
+        const forms = (s) => {
+            const e1 = JSON.stringify(s).slice(1, -1)
+            const e2 = JSON.stringify(e1).slice(1, -1)
+            return [s, e1, e2]
+        }
+
+        it('A02 redact（SC4）：機密經「JSON 字串內再嵌 JSON」（兩層跳脫）進到紀錄項時，一樣清除，且該行仍是一筆可解析之 JSON', () => {
+            const QUOTED = 'ab"cd\\ef-0123456789'
+            const [, e1, e2] = forms(QUOTED)
+            assert.ok(e2 !== e1 && e1 !== QUOTED, '夾具前提：原文、一層、兩層跳脫形式互異')
+            const { file, lg } = mk('redact-2lv', { cfg: { maxBytes: 100000, redact: [QUOTED] } })
+            lg.write({ ...entry(1), params: { note: JSON.stringify({ k: QUOTED }) } })
+            const raw = fs.readFileSync(file, 'utf8')
+            for (const f of forms(QUOTED)) assert.ok(!raw.includes(f), `紀錄內仍含機密之形式：${f}`)
+            assert.equal(raw.split('\n').filter((x) => x !== '').length, 1, '仍為一行')
+            assert.equal(JSON.parse(raw.trim()).params.note, '{"k":"<redacted>"}')
+        })
+
+        it('A02 redact（SC4）：機密含百分比編碼（%2F）時，紀錄內大小寫不同之十六進位寫法（%2f）一樣清除', () => {
+            const SEC = 'tok%2Fabc-0123456789'
+            const { file, lg } = mk('redact-pct', { cfg: { maxBytes: 100000, redact: [SEC] } })
+            lg.write({ ...entry(1), path: '/p/tok%2fabc-0123456789', origin: `https://x.example/${SEC}` })
+            const raw = fs.readFileSync(file, 'utf8')
+            assert.ok(!/tok%2f/i.test(raw), `仍含機密（大小寫不分）：${raw}`)
+            const e = JSON.parse(raw.trim())
+            assert.equal(e.path, '/p/<redacted>')
+            assert.equal(e.origin, 'https://x.example/<redacted>')
+        })
+
+        it('A02 redact（SC4）：只遮已登錄之機密——不套用憑證樣式（password=、token=、Bearer 等字樣之一般文字原樣保留）', () => {
+            const SEC = 'tok-0123456789abcdef-XYZ'
+            const { file, lg } = mk('redact-only', { cfg: { maxBytes: 100000, redact: [SEC] } })
+            const note = 'password=demo token=abc authorization: Bearer abcdefghijklmnopqrstuvwxyz0123 postgres://u1:pw1234@db/a'
+            lg.write({ ...entry(1), path: `/p/${SEC}`, params: { note } })
+            const e = JSON.parse(fs.readFileSync(file, 'utf8').trim())
+            assert.equal(e.params.note, note, '未登錄之文字不得被樣式改寫（紀錄須如實）')
+            assert.equal(e.path, '/p/<redacted>')
+        })
+
+        it('A02 redact（SC4）：長度不足 8 之機密不處理（既有行為，避免誤傷一般字樣）；非字串項略過', () => {
+            const { file, lg } = mk('redact-short', { cfg: { maxBytes: 100000, redact: ['short7x', 123, null, undefined, {}, ['x'.repeat(10)]] } })
+            lg.write({ ...entry(1), params: { note: 'short7x 123 xxxxxxxxxx' } })
+            assert.equal(JSON.parse(fs.readFileSync(file, 'utf8').trim()).params.note, 'short7x 123 xxxxxxxxxx')
+        })
+
+        it('A02 redact（SC4）：長度恰為 8 之機密即處理（下限含 8、不含 7）', () => {
+            const { file, lg } = mk('redact-len8', { cfg: { maxBytes: 100000, redact: ['eight888', 'seven77'] } })
+            lg.write({ ...entry(1), params: { note: 'eight888 seven77' } })
+            assert.equal(JSON.parse(fs.readFileSync(file, 'utf8').trim()).params.note, '<redacted> seven77')
+        })
+
+        it('A02 redact（SC4）：未登錄任何機密時紀錄原樣寫出，不經 maskDiagText（超過 20000 字元之行不被截斷）', () => {
+            const { file, lg } = mk('redact-empty-long', { cfg: { maxBytes: 1000000, redact: [] } })
+            const note = 'n'.repeat(30000)
+            lg.write({ ...entry(1), params: { note } })
+            assert.equal(JSON.parse(fs.readFileSync(file, 'utf8').trim()).params.note, note)
+        })
+
+        it('A02 redact（SC4）：未給 redact 或給了非陣列 → 不處理、不丟例外', () => {
+            for (const [i, redact] of [undefined, null, 'tok-0123456789abcdef-XYZ', {}, 5].entries()) {
+                const { file, lg } = mk(`redact-none${i}`, { cfg: { maxBytes: 100000, redact } })
+                assert.doesNotThrow(() => lg.write({ ...entry(1), path: '/p/tok-0123456789abcdef-XYZ' }))
+                assert.equal(JSON.parse(fs.readFileSync(file, 'utf8').trim()).path, '/p/tok-0123456789abcdef-XYZ')
+            }
+        })
+
+        it('A02 redact（SC4）前提：maskDiagText 對超過 20000 字元之輸入會截斷（接 …(len=N)）而使該行不再是 JSON——故一筆紀錄之最壞長度須遠小於 20000', () => {
+            // 把每個使用者可控欄位都灌到上限，且內容為 JSON 需跳脫成 6 字元之控制字元（最壞膨脹 6 倍）
+            const evil = '\u0001'.repeat(100000)
+            const req = {
+                app: { denied: 'FORBIDDEN_ORIGIN', auditIp: evil },
+                method: 'GET',
+                path: `/${'a'.repeat(23)}/`.repeat(5000),
+                route: { path: '/{p*}' },
+                headers: { origin: `https://${'a'.repeat(100000)}.example`, host: evil },
+                info: { received: 1, responded: 2, remoteAddress: evil },
+                response: { statusCode: 403, source: { ok: false, code: 'A'.repeat(64) } },
+            }
+            const worst = []
+            worst.push(JSON.stringify(buildAuditEntry(req)).length)
+            // 已註冊路由之參數摘要：以最大之各欄位
+            const big = 'x'.repeat(100000)
+            for (const [m, p] of [['POST', '/chrome/open'], ['POST', '/chrome/navigate'], ['POST', '/keyboard/key'], ['POST', '/chrome/evaluate'], ['POST', '/screenshot']]) {
+                const params = summarizeParams(m, p, { url: `https://${big}.example/${big}?q=${big}`, mode: big, keys: big.replace(/x/g, '\u0001'), script: big, text: big, region: { x: 1, y: 1, width: 1, height: 1 }, window: { x: 1, y: 1, width: 1, height: 1 }, viewport: { width: 1, height: 1 }, userData: big, opt: { headless: true } })
+                const reg = { app: { auditParams: params }, method: m, route: { path: p }, info: { received: 1, responded: 2, remoteAddress: evil }, response: { statusCode: 200, source: { ok: true } } }
+                worst.push(JSON.stringify(buildAuditEntry(reg)).length)
+            }
+            for (const n of worst) assert.ok(n < 10000, `一筆紀錄最壞長度 ${n} 應 < 10000（maskDiagText 之截斷門檻 20000，留 2 倍餘裕）`)
+        })
+
+        it('A04 寫檔失敗之警告（SC5/SC-D4）：reject 值為字串時警告帶原文（修前印 undefined），null／undefined／訊息 getter 拋錯者不使警告消失', () => {
+            const cases = [
+                ['Error', new Error('disk gone'), /disk gone/],
+                ['字串', 'disk gone as string', /disk gone as string/],
+                ['null', null, /unknown error/],
+                ['undefined', undefined, /unknown error/],
+                ['空訊息之 Error', new Error(''), /unknown error/],
+                ['message getter 拋錯', {
+                    get message() {
+                        throw new Error('getter boom')
+                    }
+                }, /unknown error/],
+            ]
+            for (const [i, [label, thrown, re]] of cases.entries()) {
+                const fsApi = {
+                    ...fs,
+                    appendFileSync() {
+                        throw thrown
+                    }
+                }
+                const { warns, lg } = mk(`failwarn${i}`, { deps: { fsApi } })
+                assert.doesNotThrow(() => lg.write(entry(1)), label)
+                assert.equal(warns.length, 1, `${label}: 應警告一次（實際 ${warns.length}）`)
+                assert.match(warns[0], re, `${label}: ${warns[0]}`)
+                assert.ok(!/undefined/.test(warns[0]), `${label}: 警告不得含 undefined：${warns[0]}`)
+            }
+        })
+
         it('A04 POSIX 權限：既有檔案寬於 0600 時於首次寫入後收緊（mode 參數只對新建檔案生效）；Windows 不處理；已是 0600 不動', () => {
             const calls = []
             const mkApi = (mode) => ({
@@ -710,6 +830,44 @@ describe('unit-audit', function() {
             }
             assert.throws(() => R({}, { SCREENCTL_AUDIT_LOG_MAX_BYTES: 'many' }), /refusing to start/)
             assert.throws(() => R({}, { SCREENCTL_AUDIT_LOG_KEEP: '-3' }), /refusing to start/)
+        })
+
+        // SC2（rulebook〈CFG-01〉）：整數範圍檢測改用 wsemi chkValue；拒啟之契約（Error、code、固定前綴、指出選項名與範圍）須不變
+        it('A04（SC2）拒啟之錯誤：Error 實例、code 為 SCREENCTL_CONFIG、訊息以 "refusing to start: " 起首並指出選項名與範圍，不內插輸入值', () => {
+            const SECRETISH = 'S3cr3t-Value-ZZZ'
+            const cases = [
+                [() => R({ auditLogMaxBytes: 100 }), 'auditLogMaxBytes', /1024/],
+                [() => R({ auditLogMaxBytes: SECRETISH }), 'auditLogMaxBytes', /1024/],
+                [() => R({ auditLogKeep: 101 }), 'auditLogKeep', /100/],
+                [() => R({ auditLogKeep: SECRETISH }), 'auditLogKeep', /100/],
+                [() => R({}, { SCREENCTL_AUDIT_LOG_MAX_BYTES: SECRETISH }), 'auditLogMaxBytes', /1024/],
+                [() => R({}, { SCREENCTL_AUDIT_LOG_KEEP: SECRETISH }), 'auditLogKeep', /100/],
+            ]
+            for (const [fn, name, range] of cases) {
+                let err = null
+                try {
+                    fn()
+                }
+                catch (e) {
+                    err = e
+                }
+                assert.ok(err instanceof Error, `${name}: 應丟出 Error`)
+                assert.equal(err.code, 'SCREENCTL_CONFIG', `${name}: ${err.message}`)
+                assert.ok(err.message.startsWith('refusing to start: '), err.message)
+                assert.ok(err.message.includes(name), `應指出選項名 ${name}：${err.message}`)
+                assert.match(err.message, range, `應載明範圍：${err.message}`)
+                assert.ok(!err.message.includes(SECRETISH), `訊息不得內插輸入值：${err.message}`)
+            }
+        })
+
+        it('A04（SC2）合規之十進位整數（數字或數字字串，含前後空白）與邊界值仍接受', () => {
+            assert.equal(R({ auditLogMaxBytes: 1024 }).audit.maxBytes, 1024)
+            assert.equal(R({ auditLogMaxBytes: 1073741824 }).audit.maxBytes, 1073741824)
+            assert.equal(R({ auditLogMaxBytes: '4096' }).audit.maxBytes, 4096)
+            assert.equal(R({ auditLogMaxBytes: ' 4096 ' }).audit.maxBytes, 4096)
+            assert.equal(R({ auditLogKeep: 100 }).audit.keep, 100)
+            assert.equal(R({ auditLogKeep: '0' }).audit.keep, 0)
+            assert.equal(R({}, { SCREENCTL_AUDIT_LOG_KEEP: ' 7 ' }).audit.keep, 7)
         })
     })
 

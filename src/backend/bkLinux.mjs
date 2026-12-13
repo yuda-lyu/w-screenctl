@@ -1,132 +1,200 @@
-import { join } from 'path'
-import { mkdirSync, readFileSync, unlinkSync } from 'fs'
-import { execFile } from 'child_process'
-import { promisify } from 'util'
-import { randomUUID } from 'crypto'
-import { getChromeRss } from '../util/chromeRss.mjs'
+import { readFileSync, unlinkSync } from 'fs'
+import execCliDefault from 'wsemi/src/execCli.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
+import genTmpFilePath from 'wsemi/src/genTmpFilePath.mjs'
+import { getChromeRss as getChromeRssDefault } from '../util/chromeRss.mjs'
 
 
-const execFileAsync = promisify(execFile)
+/**
+ * Linux 後端：xdotool（滑鼠、鍵盤）、ImageMagick import（截圖）、free（記憶體）
+ *
+ * 子程序一律經 wsemi `execCli(程式, 引數陣列, { timeoutMs, env })`（不經 shell；逾時時終止整棵行程樹）。execCli 不拋錯，回傳 `{ ok, error, ... }`：
+ * 本模組檢查 `ok`，失敗時只拋**固定詞彙**之 Error（`<程式> failed`、`<程式> unavailable`、`<程式> timeout`，附 code），
+ * 訊息與屬性皆不含引數、打字內容、座標、完整指令列或子程序之輸出（打字內容可能是密碼，`HTTP error` 與 console 皆不得外洩）：
+ *
+ * | 情形 | code | message |
+ * | --- | --- | --- |
+ * | execCli 回報逾時（`error` 以 `TIMEOUT after ` 起首，為 execCli 自己之逾時結果） | `TIMEOUT` | `<程式> timeout` |
+ * | 執行檔不存在（`error` 以 `ENOENT` 起首） | `BACKEND_UNAVAILABLE` | `<程式> unavailable` |
+ * | 其他（非零離開碼、訊號、無法啟動、execCli 回傳異形或拋錯） | `BACKEND_FAILED` | `<程式> failed` |
+ *
+ * 逾時之歸類只看 execCli 之逾時結果（code 為 `TIMEOUT`），不看訊息或輸出文字是否含 "timeout"
+ * （打字內容含該字樣時不得被誤判為逾時；`errClassify` 亦以 `err.code === 'TIMEOUT'` 為準）。
+ *
+ * 逾時時間：除 `type` 外之呼叫固定 5 秒；`xdotool type` 依該段文字長度增加：`min(300000, 5000 + 30 × 字數)` 毫秒（見 {@link typeTimeoutMs}）。
+ */
 
-const DISPLAY = process.env.DISPLAY || ':99'
-const SCREENSHOT_DIR = '/tmp/screenshots'
 const TIMEOUT_MS = 5000
 
-const env = () => ({ ...process.env, DISPLAY })
-const opts = () => ({ env: env(), timeout: TIMEOUT_MS })
+/** `xdotool type` 逾時之基底（毫秒）：行程啟動、顯示器連線與收尾之餘裕，亦為非 type 之呼叫之固定逾時 */
+export const TYPE_TIMEOUT_BASE_MS = TIMEOUT_MS
+/** `xdotool type` 每個字元之逾時增量（毫秒）：xdotool 預設按鍵間隔為 12 ms，取 2.5 倍（30 ms）為載入較重之桌面留餘裕 */
+export const TYPE_TIMEOUT_PER_CHAR_MS = 30
+/** `xdotool type` 逾時上限（毫秒）：卡住之 xdotool 不得無限期占住請求與 Chrome 生命週期以外之後端；超長文字請分段送出 */
+export const TYPE_TIMEOUT_MAX_MS = 300000
 
-async function screenshot(region) {
-    mkdirSync(SCREENSHOT_DIR, { recursive: true })
-    const file = join(SCREENSHOT_DIR, `sc_${randomUUID()}.png`)
-    try {
-        if (region) {
-            const geo = `${region.width}x${region.height}+${region.x}+${region.y}`
-            await execFileAsync('import', ['-window', 'root', '-crop', geo, file], opts())
-        }
-        else {
-            await execFileAsync('import', ['-window', 'root', file], opts())
-        }
-        return readFileSync(file).toString('base64')
-    }
-    finally {
+/**
+ * `xdotool type` 一段 ASCII 文字之逾時（毫秒）：`min(300000, 5000 + 30 × 字數)`
+ *
+ * 固定 5 秒時，約 160 字以上之文字即使 xdotool 運作正常也會被判逾時（xdotool 逐字按鍵，耗時與字數成正比）；
+ * 加上限是為避免卡住之 xdotool 無限期占住該次請求。長度非有限非負數時視為 0（回基底）；Infinity 取上限。
+ *
+ * @param {Number} len 該段文字之字數（JS 字元數；type 段只含可印 ASCII，與字元數相同）
+ * @returns {Number} 毫秒（5000 ~ 300000）
+ */
+export function typeTimeoutMs(len) {
+    if (typeof len !== 'number' || !(len > 0)) return TYPE_TIMEOUT_BASE_MS
+    return Math.min(TYPE_TIMEOUT_MAX_MS, TYPE_TIMEOUT_BASE_MS + TYPE_TIMEOUT_PER_CHAR_MS * len)
+}
+
+// execCli 結果 → 固定詞彙之錯誤（不取用結果之任何輸出文字）
+function failure(prog, r) {
+    const error = r && typeof r.error === 'string' ? r.error : ''
+    if (error.startsWith('TIMEOUT after ')) return genErr('TIMEOUT', `${prog} timeout`)
+    if (error.startsWith('ENOENT')) return genErr('BACKEND_UNAVAILABLE', `${prog} unavailable`)
+    return genErr('BACKEND_FAILED', `${prog} failed`)
+}
+
+/**
+ * 建立 Linux 後端
+ *
+ * @param {Object} [deps={}] 依賴注入（測試用；預設為 wsemi execCli 與 chromeRss）
+ * @param {Function} [deps.execCli] `execCli(prog, args, { timeoutMs, env })`，回傳 `{ ok, stdout, error, ... }`
+ * @param {String} [deps.display] X 顯示器，預設環境變數 DISPLAY，未設為 `:99`
+ * @param {Function} [deps.getChromeRss] 回傳 Chrome 常駐記憶體（位元組）之非同步函數
+ * @returns {Object} 後端物件（screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）
+ */
+export function createBkLinux(deps = {}) {
+    const execCli = deps.execCli || execCliDefault
+    const display = deps.display || process.env.DISPLAY || ':99'
+    const getChromeRss = deps.getChromeRss || getChromeRssDefault
+
+    // 執行並檢查結果：成功回傳結果物件；失敗（含 execCli 回傳異形或拋錯）一律拋固定詞彙之錯誤
+    async function run(prog, args, opt) {
+        let r
         try {
-            unlinkSync(file)
+            r = await execCli(prog, args, opt)
         }
-        catch {}
+        catch {
+            throw failure(prog, null)
+        }
+        if (!r || r.ok !== true) throw failure(prog, r)
+        return r
     }
-}
 
-async function mouseClick(x, y, button = 1) {
-    await execFileAsync('xdotool',
-        ['mousemove', String(x), String(y), 'click', String(button)],
-        opts())
-}
+    // 需要 X 顯示器之程式（xdotool、import）：DISPLAY 經 execCli 之 env 併入 process.env
+    const onDisplay = (prog, args, timeoutMs = TIMEOUT_MS) => run(prog, args, { timeoutMs, env: { DISPLAY: display } })
+    const xdotool = (args, timeoutMs) => onDisplay('xdotool', args, timeoutMs)
 
-async function mouseDblClick(x, y) {
-    await execFileAsync('xdotool',
-        ['mousemove', String(x), String(y), 'click', '--repeat', '2', '1'],
-        opts())
-}
-
-async function mouseDrag(fromX, fromY, toX, toY, button = 1) {
-    await execFileAsync('xdotool', [
-        'mousemove', String(fromX), String(fromY),
-        'mousedown', String(button),
-        'mousemove', '--sync', String(toX), String(toY),
-        'mouseup', String(button),
-    ], opts())
-}
-
-async function mouseScroll(x, y, direction, amount = 3) {
-    const btnMap = { up: 4, down: 5, left: 6, right: 7 }
-    const btn = btnMap[direction] || 5
-    await execFileAsync('xdotool',
-        ['mousemove', String(x), String(y), 'click', '--repeat', String(amount), String(btn)],
-        opts())
-}
-
-async function keyboardKey(keys) {
-    await execFileAsync('xdotool', ['key', '--', String(keys)], opts())
-}
-
-async function keyboardType(text) {
-    // ASCII printable 走 xdotool type，控制字元 (\t \n \r) 對應特殊鍵，其他非 ASCII 走 xdotool key U<codepoint>
-    const SPECIAL_CTRL = { 0x09: 'Tab', 0x0A: 'Return', 0x0D: 'Return' }
-    const parts = []
-    let asciiBuffer = ''
-    for (const ch of text) {
-        const code = ch.codePointAt(0)
-        if (code >= 0x20 && code <= 0x7E) {
-            asciiBuffer += ch
-        }
-        else {
-            if (asciiBuffer) {
-                parts.push({ type: 'ascii', text: asciiBuffer })
-                asciiBuffer = ''
+    async function screenshot(region) {
+        const file = genTmpFilePath('png', { prefix: 'sc_' }) // os.tmpdir() 下之唯一檔名，不再依賴固定之共用資料夾
+        try {
+            const args = region
+                ? ['-window', 'root', '-crop', `${region.width}x${region.height}+${region.x}+${region.y}`, file]
+                : ['-window', 'root', file]
+            await onDisplay('import', args)
+            try {
+                return readFileSync(file).toString('base64')
             }
-            const key = SPECIAL_CTRL[code] || `U${code.toString(16)}`
-            parts.push({ type: 'unicode', key })
+            catch {
+                throw genErr('BACKEND_FAILED', 'import failed') // 讀檔錯誤含暫存檔路徑，收斂為固定詞彙
+            }
+        }
+        finally {
+            try {
+                unlinkSync(file)
+            }
+            catch {}
         }
     }
-    if (asciiBuffer) {
-        parts.push({ type: 'ascii', text: asciiBuffer })
+
+    async function mouseClick(x, y, button = 1) {
+        await xdotool(['mousemove', String(x), String(y), 'click', String(button)])
     }
-    for (const part of parts) {
-        if (part.type === 'ascii') {
-            await execFileAsync('xdotool',
-                ['type', '--clearmodifiers', '--', part.text],
-                opts())
+
+    async function mouseDblClick(x, y) {
+        await xdotool(['mousemove', String(x), String(y), 'click', '--repeat', '2', '1'])
+    }
+
+    async function mouseDrag(fromX, fromY, toX, toY, button = 1) {
+        await xdotool([
+            'mousemove', String(fromX), String(fromY),
+            'mousedown', String(button),
+            'mousemove', '--sync', String(toX), String(toY),
+            'mouseup', String(button),
+        ])
+    }
+
+    async function mouseScroll(x, y, direction, amount = 3) {
+        const btnMap = { up: 4, down: 5, left: 6, right: 7 }
+        const btn = btnMap[direction] || 5
+        await xdotool(['mousemove', String(x), String(y), 'click', '--repeat', String(amount), String(btn)])
+    }
+
+    async function keyboardKey(keys) {
+        await xdotool(['key', '--', String(keys)])
+    }
+
+    async function keyboardType(text) {
+        // ASCII printable 走 xdotool type，控制字元 (\t \n \r) 對應特殊鍵，其他非 ASCII 走 xdotool key U<codepoint>
+        const SPECIAL_CTRL = { 0x09: 'Tab', 0x0A: 'Return', 0x0D: 'Return' }
+        const parts = []
+        let asciiBuffer = ''
+        for (const ch of text) {
+            const code = ch.codePointAt(0)
+            if (code >= 0x20 && code <= 0x7E) {
+                asciiBuffer += ch
+            }
+            else {
+                if (asciiBuffer) {
+                    parts.push({ type: 'ascii', text: asciiBuffer })
+                    asciiBuffer = ''
+                }
+                const key = SPECIAL_CTRL[code] || `U${code.toString(16)}`
+                parts.push({ type: 'unicode', key })
+            }
         }
-        else {
-            await execFileAsync('xdotool', ['key', part.key], opts())
+        if (asciiBuffer) {
+            parts.push({ type: 'ascii', text: asciiBuffer })
         }
+        for (const part of parts) {
+            if (part.type === 'ascii') {
+                // 逾時隨該段文字長度增加（有上限）：xdotool 逐字按鍵，耗時與字數成正比
+                await xdotool(['type', '--clearmodifiers', '--', part.text], typeTimeoutMs(part.text.length))
+            }
+            else {
+                await xdotool(['key', part.key])
+            }
+        }
+    }
+
+    async function getMemoryInfo() {
+        try {
+            const r = await run('free', ['-b'], { timeoutMs: TIMEOUT_MS })
+            const mem = r.stdout.trim().split('\n')[1].split(/\s+/)
+            const chromeRSS = await getChromeRss()
+            return {
+                total: parseInt(mem[1], 10),
+                used: parseInt(mem[2], 10),
+                available: parseInt(mem[6], 10),
+                chromeRSS,
+            }
+        }
+        catch {
+            return null
+        }
+    }
+
+    return {
+        screenshot,
+        mouseClick,
+        mouseDblClick,
+        mouseDrag,
+        mouseScroll,
+        keyboardKey,
+        keyboardType,
+        getMemoryInfo,
     }
 }
 
-async function getMemoryInfo() {
-    try {
-        const { stdout } = await execFileAsync('free', ['-b'], { encoding: 'utf8', timeout: TIMEOUT_MS })
-        const mem = stdout.trim().split('\n')[1].split(/\s+/)
-        const chromeRSS = await getChromeRss()
-        return {
-            total: parseInt(mem[1], 10),
-            used: parseInt(mem[2], 10),
-            available: parseInt(mem[6], 10),
-            chromeRSS,
-        }
-    }
-    catch {
-        return null
-    }
-}
-
-export default {
-    screenshot,
-    mouseClick,
-    mouseDblClick,
-    mouseDrag,
-    mouseScroll,
-    keyboardKey,
-    keyboardType,
-    getMemoryInfo,
-}
+export default createBkLinux()

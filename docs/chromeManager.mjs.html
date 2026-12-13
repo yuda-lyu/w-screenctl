@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -48,6 +48,8 @@
             <pre class="prettyprint source linenums"><code>import { mkdirSync } from 'fs'
 import path from 'path'
 import wpw from 'w-playwright'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import pmKeyMutex from 'wsemi/src/pmKeyMutex.mjs'
 
 
 /**
@@ -57,7 +59,10 @@ import wpw from 'w-playwright'
  * caller 看 snapshot 拿 'open' / 'closed' 兩態；操作 API 只在 open 狀態可用，否則拋
  * chromeState-tagged Error 給 errResponse 統一處理。
  *
- * lifecycle 操作（open / close / shutdown）走 _opLock 序列化，避免並發 race。
+ * lifecycle 操作（open / close / shutdown）走同一把鎖（wsemi pmKeyMutex，單一固定 key）序列化，避免並發 race。
+ *
+ * 逾時一律經 wsemi pmTimeout：逾時之 Error 訊息為 `&lt;label> timeout[&lt;N>ms]`、帶 code 為 'TIMEOUT'（呼叫端以 code 判定，不比對訊息文字）；
+ * 被包之 promise 先完成即清除計時器（不留空等之計時器）。
  *
  * 啟動一律經自有套件 w-playwright（`wpw.launchChromiumPersistent`），本套件不直接依賴 playwright／playwright-core：
  * w-playwright 於命令列恰給一個 `--disable-features`（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
@@ -69,6 +74,16 @@ const TIMEOUT_LAUNCH = 20000
 const TIMEOUT_GOTO = 15000
 const TIMEOUT_CLOSE_GRACEFUL = 5000
 const TIMEOUT_CLEANUP_GRACE = 30000
+const LIFECYCLE_KEY = 'chrome-lifecycle' // pmKeyMutex 之分組識別字串：全部 lifecycle 操作共用同一個 key＝循序執行
+
+// 清理寬限：等底層真結束（避免鎖釋放後撞 SingletonLock），最多等 TIMEOUT_CLEANUP_GRACE；逾時不算錯誤（交由 OS 回收），
+// 底層先結束即清除計時器。傳入之 promise 之 reject 亦吞掉（呼叫端本就只關心「是否已結束」）
+async function waitCleanupGrace(p) {
+    try {
+        await pmTimeout(Promise.resolve(p), TIMEOUT_CLEANUP_GRACE, { label: 'cleanup grace' })
+    }
+    catch {}
+}
 
 class ChromeManager {
 
@@ -77,7 +92,7 @@ class ChromeManager {
         this.createdAt = null
         this.lastError = null
         this.shuttingDown = false
-        this._opLock = Promise.resolve()
+        this._opMutex = pmKeyMutex()
     }
 
     isOpen() {
@@ -184,10 +199,9 @@ class ChromeManager {
 
     // ── 內部 ─────────────────────────────────────────────
 
+    // 生命週期操作之序列化（先進先出；前一個失敗不影響後一個；各自拿到自己之結果或錯誤）：包 wsemi pmKeyMutex
     _enqueue(fn) {
-        const next = this._opLock.then(() => fn(), () => fn())
-        this._opLock = next.catch(() => undefined)
-        return next
+        return this._opMutex(LIFECYCLE_KEY, fn)
     }
 
     async _launch(opts) {
@@ -239,7 +253,7 @@ class ChromeManager {
         }
         if (hasViewport &amp;&amp; Number.isFinite(deviceScaleFactor)) ctxOpts.deviceScaleFactor = deviceScaleFactor
 
-        // launch 不能 cancel；race 輸了要等底層真結束才釋放 _opLock，避免 retry 撞 SingletonLock
+        // launch 不能 cancel；race 輸了要等底層真結束才釋放生命週期鎖，避免 retry 撞 SingletonLock
         // 經 w-playwright 啟動（唯一啟動點）：合併守門參數、檢查環境與 playwright-core 版本，登入守門開啟時先讀錯誤密碼次數
         const launchP = wpw.launchChromiumPersistent(dir, ctxOpts)
         let context
@@ -248,15 +262,14 @@ class ChromeManager {
         }
         catch (err) {
             this.lastError = err.message
-            if (/launchPersistentContext timeout/.test(err.message)) {
+            // 本層之啟動逾時（pmTimeout 之 code 為 'TIMEOUT'）才走晚到 context 之清理；
+            // w-playwright 自己之啟動失敗（固定詞彙，code 為 E_LAUNCH、E_LAUNCH_TIMEOUT 等）launchP 已 reject，無 context 可關
+            if (err &amp;&amp; err.code === 'TIMEOUT') {
                 const cleanup = launchP.then(
                     (ctx) => ctx.close().catch(() => {}),
                     () => {},
                 )
-                await Promise.race([
-                    cleanup,
-                    new Promise((resolve) => setTimeout(resolve, TIMEOUT_CLEANUP_GRACE)),
-                ])
+                await waitCleanupGrace(cleanup)
             }
             throw err
         }
@@ -312,11 +325,8 @@ class ChromeManager {
         catch (err) {
             console.error('[chromeManager] context.close failed; chromium may leak:', err.message)
             this.lastError = `close_failed: ${err.message}`
-            // race 輸了等底層真關完（或 30s grace），避免 _opLock 釋放後撞 SingletonLock
-            await Promise.race([
-                closeP.catch(() => {}),
-                new Promise((resolve) => setTimeout(resolve, TIMEOUT_CLEANUP_GRACE)),
-            ])
+            // race 輸了等底層真關完（或 30s grace），避免生命週期鎖釋放後撞 SingletonLock
+            await waitCleanupGrace(closeP)
         }
         finally {
             this.context = null
@@ -324,17 +334,9 @@ class ChromeManager {
         }
     }
 
-    async _withDeadline(promise, ms, label) {
-        let timer
-        const timeoutP = new Promise((_resolve, reject) => {
-            timer = setTimeout(() => reject(new Error(`${label} timeout ${ms}ms`)), ms)
-        })
-        try {
-            return await Promise.race([promise, timeoutP])
-        }
-        finally {
-            if (timer) clearTimeout(timer)
-        }
+    // 逾時包裝：包 wsemi pmTimeout（pm 須為 Promise，故以 Promise.resolve 包一層；逾時之 Error 帶 code 為 'TIMEOUT'、訊息為 `&lt;label> timeout[&lt;ms>ms]`）
+    _withDeadline(promise, ms, label) {
+        return pmTimeout(Promise.resolve(promise), ms, { label })
     }
 
 }
@@ -354,7 +356,7 @@ export default ChromeManager
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:55:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 03:32:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

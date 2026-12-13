@@ -1,6 +1,6 @@
 {
   "name": "w-screenctl",
-  "version": "1.0.97",
+  "version": "1.0.98",
   "description": "以HTTP API操控Chrome與桌面滑鼠鍵盤及截圖之服務",
   "main": "dist/w-screenctl.umd.js",
   "dependencies": {

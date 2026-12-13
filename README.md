@@ -103,7 +103,7 @@ await server.stop({ timeout: 5000 })
 |---|---|---|
 | 依賴 | `playwright`（^1.64.1） | `w-playwright`（帶入由其精確鎖定版本之 `playwright-core`）；不再依賴 `playwright` |
 | 命令列之 `--disable-features` | 本套件自給之 `--disable-features=Translate` 排在 Playwright 預設那一串之後，Chromium 只取最後一串，**Playwright 之預設停用清單整串失效**，且 Windows 上 Chrome 153 起每次啟動即累計一次錯誤密碼 | 恰一串：Playwright 預設清單＋`AutofillAiWalletPrivatePasses`＋`Translate`（去重）。Playwright 之預設停用項恢復停用（如 `HttpsUpgrades`〔Chrome 將 http 導覽自動改走 https 之功能〕、`MediaRouter`、`PaintHolding`、`OptimizationHints`、`DestroyProfileOnBrowserClose` 等），錯誤密碼不再累計 |
-| 啟動失敗之 `error`（`POST /chrome/open` 回應、`GET /chrome` 之 `lastError`、服務端 console） | Playwright 原訊息（含命令列與設定檔路徑） | `w-playwright` 之固定詞彙：`browser launch failed`、`browser launch timed out`、`unsupported environment: …`、`playwright-core version … does not match …`、`logon guard: …`；本套件自己的 20 秒啟動期限照舊回 `launchPersistentContext timeout 20000ms` |
+| 啟動失敗之 `error`（`POST /chrome/open` 回應、`GET /chrome` 之 `lastError`、服務端 console） | Playwright 原訊息（含命令列與設定檔路徑） | `w-playwright` 之固定詞彙：`browser launch failed`、`browser launch timed out`、`unsupported environment: …`、`playwright-core version … does not match …`、`logon guard: …`；本套件自己的 20 秒啟動期限回 `launchPersistentContext timeout[20000ms]`（訊息格式見〈共用函式取代自寫〉） |
 | 啟動失敗之 `code`／`retry` | 依 Playwright 原訊息分類：逾時 `TIMEOUT`／`after_1s`；瀏覽器啟動即結束（訊息含 `Target page, context or browser has been closed`）`CHROME_NOT_OPEN`／`after_recovery`；其餘 `UNKNOWN`／`never` | 分類規則未改，但輸入改為固定詞彙：逾時仍為 `TIMEOUT`／`after_1s`；**瀏覽器啟動即結束改為 `UNKNOWN`／`never`**（與其他失敗同為 `browser launch failed`）；其餘 `UNKNOWN`／`never` |
 | 環境變數 `PWDEBUG`（inspector）、`SELENIUM_REMOTE_URL` | 照常啟動 | 需啟動 Chrome 之 `/chrome/open`（尚未開啟或 `mode: 'replace'`）失敗；已開啟而重用者照常 |
 | 環境變數 `W_PLAYWRIGHT_LOGON_GUARD` | 無作用 | 開啟時每次啟動前讀錯誤密碼次數，非 0 即拒絕（只應在 Windows 開啟；非 Windows 開啟即一律拒絕） |
@@ -146,6 +146,31 @@ await server.stop({ timeout: 5000 })
 | 啟動輸出 | 多一行 `[security] capabilities: …`，列出目前啟用之能力（系統級、evaluate、操作紀錄路徑） | — |
 
 升級注意：預設會在使用者目錄新增紀錄檔（單檔上限 5 MiB、輪替保留 5 份，總量約 30 MiB）；測試或 CI 請以 `auditLogFile` 導向暫存夾，或 `auditLog: false`。
+
+### 共用函式取代自寫（行為變更；1.0.97 之後的版本起）
+
+本套件原自寫之通用小函式（逾時包裝、依 key 序列化、錯誤訊息取值、遮蔽文字、暫存檔名、整數檢查、快取、錯誤物件建立）改用 `wsemi` 之既有函式，HTTP 路徑、成功回應格式與安全預設（本機綁定、token、CORS／Host 檢查、evaluate 預設關閉、操作紀錄）皆不變。下列為會被呼叫端觀察到之差異：
+
+| 項目 | 舊行為 | 新行為 |
+|---|---|---|
+| **Port 給了無效值** | 環境變數 `PORT` 或選項 `port` 不是合法值時，**靜默改用 7000**（`PORT=abc` 啟動後以為在 8000 實則在 7000） | **拒絕啟動**：拋 `SCREENCTL_CONFIG`，訊息 `refusing to start: invalid PORT: must be an integer from 1 to 65535`（選項為 `invalid port`；訊息不含傳入之值）。`node g.mjs` 印出該訊息並以離開碼 1 結束。「未給」（未設、`null`、`undefined`、空字串、全空白）仍用預設 7000；環境變數優先於選項，環境變數合法時不檢查選項 |
+| 逾時之訊息 | `launchPersistentContext timeout 20000ms`、`evaluate timeout 5s` 等 `<名稱> timeout <N>ms／<N>s` | `<名稱> timeout[<N>ms]`，如 `launchPersistentContext timeout[20000ms]`、`evaluate timeout[5000ms]`、`context.close timeout[5000ms]`。逾時之 Error 帶 `code: 'TIMEOUT'`；本套件內部改以 `code` 判定逾時，不比對訊息文字。HTTP 回應之 `code`／`retry` 不變（`TIMEOUT`／`after_1s`） |
+| 錯誤訊息取值 | `errResponse(null)` 之 `error` 為 `"null"`、`new Error('')` 為 `"Error"`；值為 `Error` 以外之物件，或 `message` 為會拋錯之 getter 時可能於處理錯誤時再拋錯 | 無法取得訊息時一律 `"unknown error"`；取值不再拋錯。字串、有 `message` 之物件之訊息照舊。服務端 console 之 `[<端點>] failed:`、`[shutdown] … failed:` 同用此取值，`null`／`undefined` 之 reject 不再使關機流程中斷 |
+| 按鍵別名查表 | `constructor`、`toString`、`__proto__` 等 `Object.prototype` 上之名稱被當成別名而傳出函式或物件 | 只認別名表之自有鍵；其餘 token 原樣傳出 |
+| Linux 後端失敗之 `error` | 含完整指令列或打字內容（`Command failed: xdotool type … <文字>`）；逾時由訊息文字是否含 "timeout" 判斷 | 固定詞彙，見[`/keyboard/type`](#keyboardtype--輸入文字)。逾時由後端之逾時結果判斷 |
+| Linux `xdotool type` 逾時 | 固定 5 秒 | 依字數增加，見[`/keyboard/type`](#keyboardtype--輸入文字)；上限 5 分鐘 |
+| Linux 桌面截圖之暫存檔 | `/tmp/screenshots/sc_<uuid>.png`（先建 `/tmp/screenshots`） | 系統暫存目錄（`os.tmpdir()`）下 `sc_<序號>.<隨機>.png`，不再建 `/tmp/screenshots`；用畢即刪（失敗亦刪） |
+| `GET /health` 之 `memory` | 自寫之 30 秒 cache | 同為 30 秒，改以 `wsemi` 之 `cache()` 實作；並行請求共用同一次查詢，失敗不入 cache |
+| 操作紀錄之遮蔽 | 自寫字串取代（原文與單層 JSON 跳脫形式） | 改以 `wsemi` 之 `maskDiagText`，仍輸出 `<redacted>`，並多涵蓋兩層 JSON 跳脫與百分比編碼（`%xx` 十六進位大小寫不拘）之形式；長度未滿 8 之值照舊不遮蔽。`maskDiagText` 會截斷超過 20000 字元之輸入，單行操作紀錄遠低於此長度（只記 `textLen`，不記文字與 script 全文） |
+| 操作紀錄上限之整數檢查（`auditLogMaxBytes`、`auditLogKeep`） | 自寫 `parseIntInRange` | 改用 `wsemi` 之 `chkValue`：寬鬆些，數字字串（如 `'1e4'`、`'+5'`、`'5.0'`）亦收；無效值之訊息為 `invalid <名稱>: must be an integer from <A> to <B>`，仍以 `SCREENCTL_CONFIG` 拒絕啟動 |
+
+**為何 Port 用 `chkValue` 之 `'port'` 規則，不用 `'listenPort'`**：預設之 token 檔與操作紀錄檔名都含 port（`token-<port>`、`audit-<port>.jsonl`），port 須於啟動前即確定，不能交給作業系統配發；`'listenPort'` 接受 0（由系統配發任意埠），與此不符，`'port'` 只收 1–65535。
+
+升級時要做的事：
+
+1. 檢查啟動環境之 `PORT` 與程式內呼叫之 `port`：不是 1–65535 之整數者，原本靜默落在 7000，現會拒絕啟動，須改成合法值或移除。
+2. 以 `error` 文字比對逾時者（如 `/timeout \d+ms/`、`'evaluate timeout 5s'`），改判 `code === 'TIMEOUT'`（HTTP 回應之 `code` 欄）。
+3. 依 Linux 失敗訊息內之指令列或輸出做判斷者，改判 `code`／固定詞彙；該內容不再回傳。
 
 ## API 控制說明
 
@@ -213,7 +238,7 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 
 | 設定 | 選項 | 環境變數 | 預設 | 優先序 |
 |---|---|---|---|---|
-| Port | `port` | `PORT` | `7000` | 環境變數 > 選項（既有行為） |
+| Port | `port` | `PORT` | `7000` | 環境變數 > 選項（既有行為）。**給了但不是 1–65535 之整數即拒絕啟動**（`SCREENCTL_CONFIG`，見〈共用函式取代自寫〉）；未給（未設、`null`、空字串或全空白）才用預設 |
 | Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次啟動自動建立） | 環境變數 > 選項（既有行為） |
 | 監聽位址 | `host` | `SCREENCTL_HOST` | `127.0.0.1` | 選項 > 環境變數 |
 | Bearer token | `token` | `SCREENCTL_TOKEN` | 自動產生（僅迴路位址） | 選項 > 環境變數 > token 檔 > 自動產生 |
@@ -364,7 +389,7 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 | `SYSTEM_DISABLED` | 系統級端點已關閉（HTTP 403） |
 | `VALIDATION` | Joi schema 拒絕 payload（HTTP 400） |
 | `CHROME_NOT_OPEN` | chrome 不是 open（含 caller 操作期間 chromium 死亡） |
-| `TIMEOUT` | 任何 timeout 字樣（launch / goto / evaluate / close） |
+| `TIMEOUT` | 錯誤帶 `code: 'TIMEOUT'`（本套件之 launch / goto / evaluate / close 逾時，及 Linux 後端 `<程式> timeout`），或訊息含 timeout 字樣（其他來源，如 Playwright 自己之逾時） |
 | `UNKNOWN` | 都不命中 → fallback never |
 
 **Joi 驗證錯誤**（payload 型別 / 欄位 / 範圍錯）→ HTTP 400 + 統一格式：
@@ -441,7 +466,7 @@ curl $HOST/health
 | `chrome` | Chrome 狀態：`open` / `closed` |
 | `memory.chromeRSS` | 所有 `chrome.exe` / `chrome` 程序的常駐記憶體加總 |
 
-> `memory` 欄位有 30 秒 cache，連續打 /health 不會打爆 ps/tasklist。
+> `memory` 欄位有 30 秒 cache（以 wsemi `cache().getProxy` 實作：自第一次取得起算 30 秒；同一時刻多個請求共用同一次查詢；查詢失敗不進 cache，下一次請求重查），連續打 /health 不會打爆 ps/tasklist；取不到記憶體資訊時 `memory` 為 `null`，不影響 `/health` 之其餘欄位。
 
 ---
 
@@ -643,7 +668,7 @@ Body：
 
 回應（失敗 / 5s timeout）：
 ```json
-{ "ok": false, "error": "evaluate timeout 5s", "code": "TIMEOUT", "retry": "after_1s" }
+{ "ok": false, "error": "evaluate timeout[5000ms]", "code": "TIMEOUT", "retry": "after_1s" }
 ```
 
 | 欄位 | 說明 |
@@ -652,7 +677,7 @@ Body：
 | `result` | 成功時為 script 回傳值（`ok: false` 時無此欄位） |
 | `error` / `code` / `retry` | 失敗時的統一錯誤格式（見[響應契約](#響應契約)） |
 
-> 5 秒 timeout：含無限迴圈、永不 resolve 的 Promise 等情境會被中斷，回 `{ ok: false, error: "evaluate timeout 5s" }`。
+> 5 秒 timeout：含無限迴圈、永不 resolve 的 Promise 等情境會被中斷，回 `{ ok: false, error: "evaluate timeout[5000ms]" }`。
 > ⚠ timeout 只是讓 HTTP request 結束，**頁面內 JS 仍可能在 chromium 中繼續跑**。若 caller 的 script 進入無限迴圈，建議用 `mode: 'replace'` 重啟 chrome。
 
 ⚠️ **`script` 是 expression，不是 statement**（Playwright `page.evaluate` 語意）：
@@ -791,6 +816,18 @@ curl -H "$AUTH" -X POST $HOST/keyboard/type \
 curl -H "$AUTH" -X POST $HOST/keyboard/type \
   -H 'Content-Type: application/json' -d '{"text":"你好世界"}'
 ```
+
+**逾時（Linux）**：`xdotool type` 逐字按鍵，耗時與字數成正比，故逾時依該段文字長度增加：
+
+```
+逾時毫秒 = min(300000, 5000 + 30 × 字數)
+```
+
+- 5000 ms 為基底（行程啟動、顯示器連線與收尾之餘裕，也是 `key`、滑鼠、截圖等其他呼叫之固定逾時）。
+- 每字 30 ms：xdotool 預設按鍵間隔為 12 ms，取 2.5 倍，為載入較重之桌面留餘裕。固定 5 秒時，約 160 字以上之文字即使 xdotool 運作正常也會被判逾時。
+- 上限 300000 ms（5 分鐘，約 9,800 字之 ASCII 段落即達上限）：避免卡住之 xdotool 無限期占住該次請求。超長文字請分次送出。
+- 文字依 ASCII 與非 ASCII 切段，**各 ASCII 段各自計時**（非 ASCII 字元走 `xdotool key U<codepoint>`，每次固定 5 秒）。
+- 失敗時 HTTP `error` 與服務端 console 只有固定詞彙，**不含打字內容、引數或指令列**（打字內容可能是密碼）：`xdotool timeout`（`code: "TIMEOUT"`、`retry: "after_1s"`）、`xdotool unavailable`（找不到 xdotool）、`xdotool failed`（其餘失敗）；後兩者回 `code: "UNKNOWN"`、`retry: "never"`。逾時只看後端自己之逾時結果，**打字內容含 "timeout" 字樣不會被誤判為逾時**。截圖（`import`）與其他 Linux 呼叫同此詞彙。
 
 ---
 

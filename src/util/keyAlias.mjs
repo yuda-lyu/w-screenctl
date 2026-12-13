@@ -67,7 +67,8 @@ for (let i = 1; i <= 24; i++) {
 
 function normalizeToken(t) {
     const lower = t.toLowerCase()
-    if (ALIAS[lower]) return ALIAS[lower]
+    // 只認 ALIAS 之自有鍵：`ALIAS[lower]` 會取到 Object.prototype 上之 constructor、__proto__、toString 等而傳出函式或物件
+    if (Object.hasOwn(ALIAS, lower)) return ALIAS[lower]
     return t
 }
 

@@ -56,6 +56,45 @@ describe('normalizeKey', () => {
             assert.equal(normalizeKey('unknown_key'), 'unknown_key'))
     })
 
+    // SC-D1：別名表以自有鍵查詢（Object.hasOwn）。修前以 ALIAS[lower] 真值判斷，Object.prototype 上之同名屬性被當成別名，
+    // 傳出函式或物件（constructor → function Object()、__proto__ → [object Object]）而非原字串，送進 xdotool 成為亂碼鍵名
+    describe('SC-D1 與 Object.prototype 屬性同名之鍵名：原樣傳出', () => {
+        const NAMES = Object.getOwnPropertyNames(Object.prototype)
+
+        it('[前提] 測試涵蓋 constructor、__proto__、toString 等 Object.prototype 之全部自有屬性名（至少 10 個）', () => {
+            assert.ok(NAMES.length >= 10, NAMES.join(','))
+            for (const k of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) assert.ok(NAMES.includes(k), k)
+        })
+
+        it('constructor／__proto__／toString 逐字原樣傳出（保留原大小寫，不轉小寫、不傳出函式或物件）', () => {
+            for (const k of ['constructor', '__proto__', 'toString', 'Constructor', 'TOSTRING', 'ToString', '__PROTO__']) {
+                const r = normalizeKey(k)
+                assert.equal(typeof r, 'string', `${k} → ${typeof r}`)
+                assert.equal(r, k)
+            }
+        })
+
+        it('Object.prototype 全部自有屬性名皆原樣傳出（含大小寫變體）', () => {
+            for (const k of NAMES) {
+                for (const v of [k, k.toUpperCase(), k[0].toUpperCase() + k.slice(1)]) {
+                    assert.equal(normalizeKey(v), v, v)
+                }
+            }
+        })
+
+        it('組合鍵中之該類 token 同樣原樣傳出，其餘 token 照常正規化', () => {
+            assert.equal(normalizeKey('Ctrl+constructor'), 'ctrl+constructor')
+            assert.equal(normalizeKey('toString+Enter'), 'toString+Return')
+            assert.equal(normalizeKey('alt+__proto__+f5'), 'alt+__proto__+F5')
+        })
+
+        it('真正之別名不受影響（對照）：enter／esc／win', () => {
+            assert.equal(normalizeKey('enter'), 'Return')
+            assert.equal(normalizeKey('esc'), 'Escape')
+            assert.equal(normalizeKey('win'), 'super')
+        })
+    })
+
     describe('容錯', () => {
         it('空白被 trim', () => assert.equal(normalizeKey('ctrl + Enter'), 'ctrl+Return'))
         it('null 拋 TypeError', () => assert.throws(() => normalizeKey(null), TypeError))
