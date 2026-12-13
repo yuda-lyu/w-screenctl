@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -47,16 +47,18 @@
         <article>
             <pre class="prettyprint source linenums"><code>import Hapi from '@hapi/hapi'
 import get from 'lodash-es/get.js'
-import ispint from 'wsemi/src/ispint.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import cint from 'wsemi/src/cint.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import cache from 'wsemi/src/cache.mjs'
+import { errText } from './util/errText.mjs'
 import { normalizeKey } from './util/keyAlias.mjs'
 import bkLinux from './backend/bkLinux.mjs'
 import bkWin from './backend/bkWin.mjs'
 import ChromeManager from './chromeManager.mjs'
 import { systemRoute, chromeRoute, lifecycleRoute } from './routeFactory.mjs'
 import * as S from './schemas.mjs'
-import { resolveSecurity, createGate, describeSecurity, persistToken } from './security.mjs'
+import { resolvePort, resolveSecurity, createGate, describeSecurity, persistToken } from './security.mjs'
 import { createAuditLogger, summarizeParams } from './auditLog.mjs'
 
 
@@ -90,7 +92,7 @@ const SYSTEM_APP = { feature: 'system' }
  * 紀錄檔超過上限即輪替；寫檔失敗不影響請求（console 警告一次）。可關閉系統級端點（`enableSystem: false`）供只需操控 Chrome 之情境。
  *
  * @param {Object} [opt={}] 輸入設定物件
- * @param {Integer} [opt.port=7000] 服務監聽 port，優先序：env PORT > opt.port > 7000
+ * @param {Integer} [opt.port=7000] 服務監聽 port（1~65535 之整數，不含 0；數字或十進位數字字串），優先序：env PORT > opt.port > 7000。未給（undefined／null／空白字串）才使用下一個來源；給了而無效即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error，不再改用 7000）
  * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data
  * @param {String} [opt.host='127.0.0.1'] 監聽位址，優先序：opt.host > env SCREENCTL_HOST > 127.0.0.1。非迴路位址（如 0.0.0.0）且未提供 token 時拒絕啟動
  * @param {String} [opt.token] Bearer token（16~256 個可印字元、不含空白），優先序：opt.token > env SCREENCTL_TOKEN > token 檔 > 自動產生（僅迴路位址）。無法以任何值停用驗證
@@ -109,10 +111,8 @@ const SYSTEM_APP = { feature: 'system' }
  */
 async function WScreenctl(opt = {}) {
 
-    let port = get(opt, 'port', null)
-    if (ispint(process.env.PORT)) port = cint(process.env.PORT)
-    if (!ispint(port)) port = 7000
-    port = cint(port)
+    // 監聽埠：env PORT > opt.port > 7000；未給（undefined／null／空白字串）才往下一個來源找，給了而無效（非 1~65535 之整數）即以 SCREENCTL_CONFIG 拒絕啟動
+    const port = resolvePort(get(opt, 'port', null), process.env.PORT)
 
     // opt.backend：進階／測試用，以替身取代系統級後端（screenshot、mouse*、keyboard*、getMemoryInfo），測試才不必真的操作桌面
     const backend = get(opt, 'backend', null) || (process.platform === 'win32' ? bkWin : bkLinux)
@@ -253,20 +253,10 @@ async function WScreenctl(opt = {}) {
         options: { validate: validate(S.schemaChromeEvaluate), app: { feature: 'evaluate' } },
         handler: chromeRoute('chrome/evaluate', chromeManager, async (inst, p) => {
             // timeout 與 script 錯誤都 throw 出去給 chromeRoute → errResponse 統一分類
-            // 包成 IIFE 在頁內 Promise.race，timeout 字樣會被 errClassify 抓成 retry: 'after_1s'
-            let timer
-            try {
-                const result = await Promise.race([
-                    inst.page.evaluate(p.script),
-                    new Promise((_resolve, reject) => {
-                        timer = setTimeout(() => reject(new Error('evaluate timeout 5s')), 5000)
-                    }),
-                ])
-                return { ok: true, result }
-            }
-            finally {
-                if (timer) clearTimeout(timer)
-            }
+            // 逾時經 wsemi pmTimeout（5 秒）：Error 訊息為 `evaluate timeout[5000ms]`、code 為 'TIMEOUT'，被 errClassify 歸為 retry: 'after_1s'；
+            // page.evaluate 先完成即清除計時器。頁內腳本無法取消，逾時後仍可能在頁內續跑（與修前相同）
+            const result = await pmTimeout(Promise.resolve(inst.page.evaluate(p.script)), 5000, { label: 'evaluate' })
+            return { ok: true, result }
         }),
     })
 
@@ -426,24 +416,21 @@ async function WScreenctl(opt = {}) {
         return (bytes / 1048576).toFixed(0) + 'MB'
     }
 
-    let healthCache = null
-    let healthCacheTime = 0
+    // 記憶體資訊快取（wsemi cache，每個伺服器實例一份）：30 秒內回同一份結果（自查詢開始起算）；
+    // 快取過期後並行之請求共用「執行中之那一次查詢」（不各自呼叫後端）；查詢失敗（拋錯）或後端無資料（null）皆不入快取，下一個請求重新查詢
     const HEALTH_TTL = 30000
-    async function getHealthMemory() {
-        const now = Date.now()
-        if (healthCache &amp;&amp; now - healthCacheTime &lt; HEALTH_TTL) return healthCache
+    const healthCache = cache()
+    const queryHealthMemory = async () => {
         const m = await backend.getMemoryInfo()
-        healthCache = m
-            ? {
-                total: fmtBytes(m.total),
-                used: fmtBytes(m.used),
-                available: fmtBytes(m.available),
-                chromeRSS: fmtBytes(m.chromeRSS),
-            }
-            : null
-        healthCacheTime = now
-        return healthCache
+        if (!m) throw new Error('memory info unavailable') // 無資料不入快取（getProxy 只對 reject 不快取）；由 /health 處理器收斂為 memory: null
+        return {
+            total: fmtBytes(m.total),
+            used: fmtBytes(m.used),
+            available: fmtBytes(m.available),
+            chromeRSS: fmtBytes(m.chromeRSS),
+        }
     }
+    const getHealthMemory = () => healthCache.getProxy('memory', { fun: queryHealthMemory, inputs: [], timeExpired: HEALTH_TTL })
 
     // 唯一免 token 之路由（app.public）；仍受 Host／Origin 檢查
     server.route({
@@ -473,12 +460,10 @@ async function WScreenctl(opt = {}) {
         catch (err) {
             // 沒有人讀得到 token 的伺服器等於無法使用：停掉並拒絕啟動
             await server.stop({ timeout: 3000 }).catch(() => {})
-            const why = err.code === 'EEXIST'
+            const why = err &amp;&amp; err.code === 'EEXIST'
                 ? 'the file was created by another process while this one was starting (give each instance its own tokenFile, or restart to read it)'
-                : err.message
-            const e = new Error(`refusing to start: cannot write generated token to "${sec.tokenFile}": ${why}. Set option "tokenFile" / env SCREENCTL_TOKEN_FILE to a writable path, or provide a token.`)
-            e.code = 'SCREENCTL_CONFIG'
-            throw e
+                : errText(err)
+            throw genErr('SCREENCTL_CONFIG', `refusing to start: cannot write generated token to "${sec.tokenFile}": ${why}. Set option "tokenFile" / env SCREENCTL_TOKEN_FILE to a writable path, or provide a token.`)
         }
     }
 
@@ -525,13 +510,13 @@ async function WScreenctl(opt = {}) {
             await chromeManager.shutdown()
         }
         catch (err) {
-            console.error('[shutdown] chromeManager.shutdown failed:', err.message)
+            console.error('[shutdown] chromeManager.shutdown failed:', errText(err))
         }
         try {
             await server.stop({ timeout: 10000 })
         }
         catch (err) {
-            console.error('[shutdown] server.stop failed:', err.message)
+            console.error('[shutdown] server.stop failed:', errText(err))
         }
         clearTimeout(hardKillTimer)
         process.exit(0)
@@ -562,7 +547,7 @@ export default WScreenctl
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:55:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 03:32:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

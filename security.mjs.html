@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -49,6 +49,9 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import trim from 'wsemi/src/trim.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
+import chkValue from 'wsemi/src/chkValue.mjs'
 import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
 
 
@@ -57,6 +60,7 @@ import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
 // 高權限路由以 options.app.feature 標示所屬開關（'evaluate'＝任意 JS；'system'＝系統級滑鼠鍵盤與桌面截圖）。
 
 export const DEFAULT_HOST = '127.0.0.1'
+export const DEFAULT_PORT = 7000
 
 // 設定來源之環境變數名稱
 export const ENV_NAMES = {
@@ -84,15 +88,9 @@ const HOST_HEADER_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i
 const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
 
 
+// 設定錯誤（拒絕啟動）：code 固定為 SCREENCTL_CONFIG，訊息由呼叫端給（一律非空）
 function configError(msg) {
-    const err = new Error(msg)
-    err.code = 'SCREENCTL_CONFIG'
-    return err
-}
-
-// 僅接受字串並去除前後空白；其餘型別（false、null、數字…）一律視為「未給」
-function str(v) {
-    return typeof v === 'string' ? v.trim() : ''
+    return genErr('SCREENCTL_CONFIG', msg)
 }
 
 function sha256(s) {
@@ -169,16 +167,37 @@ function pickSwitch(optVal, envVal, optName, envName, dflt) {
     return parseSwitch(envVal, envName, dflt)
 }
 
-// 整數設定：數字或十進位數字字串；範圍外、小數、其他型別皆拒絕啟動；未給回傳 dflt
+// 整數設定（含端點之範圍）：經 wsemi chkValue（種類 N2、整數）——數字或數字字串（可帶前後空白）；範圍外、小數、布林、物件等其他型別皆拒絕啟動；未給回傳 dflt
+// 拒啟訊息為 `refusing to start: invalid &lt;name>: must be an integer from &lt;min> to &lt;max>`（chkValue 之固定格式，不含輸入值）
 function parseIntInRange(v, name, [min, max], dflt) {
     if (isUnset(v)) return dflt
-    let n = NaN
-    if (typeof v === 'number') n = v
-    else if (typeof v === 'string' &amp;&amp; /^\d+$/.test(v.trim())) n = Number(v.trim())
-    if (!Number.isInteger(n) || n &lt; min || n > max) {
-        throw configError(`refusing to start: ${name} must be an integer between ${min} and ${max}`)
+    const r = chkValue(v, 'N2', name, { int: true, min, max })
+    if (!r.ok) throw configError(`refusing to start: ${r.msg}`)
+    return r.v
+}
+
+/**
+ * 解析監聽埠：環境變數 PORT > 選項 port > 7000
+ *
+ * 「未給」（undefined、null、空白字串）才往下一個來源找；「給了而無效」一律拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error），不再靜默改用 7000
+ * （使用者以為服務在 8080、實際卻在 7000，或與他人之服務撞埠）。環境變數已給（有效）時，被覆蓋之選項不檢查（維持既有之優先序語意）。
+ *
+ * 檢測採 wsemi chkValue 之用途 'port'（1~65535 之整數，數字或十進位數字字串，可帶前後空白），不採 'listenPort'：
+ * 'listenPort' 另收 0（由作業系統配發埠），但本套件之預設 token 檔與操作紀錄檔檔名含埠號（`token-&lt;port>`、`audit-&lt;port>.jsonl`），埠號須於啟動前確定。
+ *
+ * @param {*} optPort 選項 port
+ * @param {*} envPort 環境變數 PORT
+ * @returns {Integer} 1~65535
+ */
+export function resolvePort(optPort, envPort) {
+    const pick = (v, name) => {
+        const r = chkValue(v, 'N2', name, { int: true, use: 'port' })
+        if (!r.ok) throw configError(`refusing to start: ${r.msg}`)
+        return r.v
     }
-    return n
+    if (!isUnset(envPort)) return pick(envPort, 'PORT')
+    if (!isUnset(optPort)) return pick(optPort, 'port')
+    return DEFAULT_PORT
 }
 
 
@@ -317,8 +336,9 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     const o = opt &amp;&amp; typeof opt === 'object' ? opt : {}
     const e = env || {}
 
+    // 設定值之取字串一律經 wsemi trim：只接受字串並去除前後空白；其餘型別（false、null、數字…）回空字串，視為「未給」
     // 綁定位址
-    let host = str(o.host) || str(e[ENV_NAMES.host]) || DEFAULT_HOST
+    let host = trim(o.host) || trim(e[ENV_NAMES.host]) || DEFAULT_HOST
     if (host.startsWith('[') &amp;&amp; host.endsWith(']')) host = host.slice(1, -1)
     const loopback = isLoopbackHost(host)
 
@@ -328,16 +348,16 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     let tokenFile = null
     let persist = false
     let persistReplace = true // 預設路徑（伺服器自有）可取代舊檔；使用者明指之 tokenFile 只可新建，不覆寫
-    if (str(o.token)) {
-        token = str(o.token)
+    if (trim(o.token)) {
+        token = trim(o.token)
         tokenSource = 'option token'
     }
-    else if (str(e[ENV_NAMES.token])) {
-        token = str(e[ENV_NAMES.token])
+    else if (trim(e[ENV_NAMES.token])) {
+        token = trim(e[ENV_NAMES.token])
         tokenSource = `env ${ENV_NAMES.token}`
     }
     else {
-        const fileRaw = str(o.tokenFile) || str(e[ENV_NAMES.tokenFile])
+        const fileRaw = trim(o.tokenFile) || trim(e[ENV_NAMES.tokenFile])
         const fileGiven = fileRaw ? path.resolve(fileRaw) : '' // 一律轉絕對路徑，啟動輸出才指得到實際檔案
         if (fileGiven &amp;&amp; fs.existsSync(fileGiven)) {
             try {
@@ -380,7 +400,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     if (!isUnset(o.auditLogFile) &amp;&amp; typeof o.auditLogFile !== 'string') {
         throw configError('refusing to start: auditLogFile must be a string path') // 非字串不默默當成未給而改用預設位置
     }
-    const auditFileRaw = str(o.auditLogFile) || str(e[ENV_NAMES.auditLogFile])
+    const auditFileRaw = trim(o.auditLogFile) || trim(e[ENV_NAMES.auditLogFile])
     const audit = {
         enabled: auditEnabled,
         file: auditFileRaw ? path.resolve(auditFileRaw) : defaultAuditFile(ctx.port, host),
@@ -609,7 +629,7 @@ export function describeSecurity(cfg) {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:55:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 03:32:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

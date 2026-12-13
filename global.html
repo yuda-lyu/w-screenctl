@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -138,7 +138,9 @@
 <p>設計原則：state 由 Playwright 的 context.isClosed() 衍生，不自製 state machine。
 caller 看 snapshot 拿 'open' / 'closed' 兩態；操作 API 只在 open 狀態可用，否則拋
 chromeState-tagged Error 給 errResponse 統一處理。</p>
-<p>lifecycle 操作（open / close / shutdown）走 _opLock 序列化，避免並發 race。</p>
+<p>lifecycle 操作（open / close / shutdown）走同一把鎖（wsemi pmKeyMutex，單一固定 key）序列化，避免並發 race。</p>
+<p>逾時一律經 wsemi pmTimeout：逾時之 Error 訊息為 <code>&lt;label&gt; timeout[&lt;N&gt;ms]</code>、帶 code 為 'TIMEOUT'（呼叫端以 code 判定，不比對訊息文字）；
+被包之 promise 先完成即清除計時器（不留空等之計時器）。</p>
 <p>啟動一律經自有套件 w-playwright（<code>wpw.launchChromiumPersistent</code>），本套件不直接依賴 playwright／playwright-core：
 w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
@@ -148,7 +150,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="chromeManager.mjs.html">chromeManager.mjs</a>, <a href="chromeManager.mjs.html#line21">line 21</a>
+        <a href="chromeManager.mjs.html">chromeManager.mjs</a>, <a href="chromeManager.mjs.html#line26">line 26</a>
     </li></ul></dd>
     
 
@@ -192,11 +194,345 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 <p>設計原則：state 由 Playwright 的 context.isClosed() 衍生，不自製 state machine。
 caller 看 snapshot 拿 'open' / 'closed' 兩態；操作 API 只在 open 狀態可用，否則拋
 chromeState-tagged Error 給 errResponse 統一處理。</p>
-<p>lifecycle 操作（open / close / shutdown）走 _opLock 序列化，避免並發 race。</p>
+<p>lifecycle 操作（open / close / shutdown）走同一把鎖（wsemi pmKeyMutex，單一固定 key）序列化，避免並發 race。</p>
+<p>逾時一律經 wsemi pmTimeout：逾時之 Error 訊息為 <code>&lt;label&gt; timeout[&lt;N&gt;ms]</code>、帶 code 為 'TIMEOUT'（呼叫端以 code 判定，不比對訊息文字）；
+被包之 promise 先完成即清除計時器（不留空等之計時器）。</p>
 <p>啟動一律經自有套件 w-playwright（<code>wpw.launchChromiumPersistent</code>），本套件不直接依賴 playwright／playwright-core：
 w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
 啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。</p>
+</div>
+
+
+
+
+
+
+
+
+        
+            
+<h4 class="name" id="TIMEOUT_MS"><span class="type-signature type-signature-constant">(constant) </span>TIMEOUT_MS<span class="type-signature"></span></h4>
+
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>Linux 後端：xdotool（滑鼠、鍵盤）、ImageMagick import（截圖）、free（記憶體）</p>
+<p>子程序一律經 wsemi <code>execCli(程式, 引數陣列, { timeoutMs, env })</code>（不經 shell；逾時時終止整棵行程樹）。execCli 不拋錯，回傳 <code>{ ok, error, ... }</code>：
+本模組檢查 <code>ok</code>，失敗時只拋<strong>固定詞彙</strong>之 Error（<code>&lt;程式&gt; failed</code>、<code>&lt;程式&gt; unavailable</code>、<code>&lt;程式&gt; timeout</code>，附 code），
+訊息與屬性皆不含引數、打字內容、座標、完整指令列或子程序之輸出（打字內容可能是密碼，<code>HTTP error</code> 與 console 皆不得外洩）：</p>
+<table>
+<thead>
+<tr>
+<th>情形</th>
+<th>code</th>
+<th>message</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>execCli 回報逾時（<code>error</code> 以 <code>TIMEOUT after </code> 起首，為 execCli 自己之逾時結果）</td>
+<td><code>TIMEOUT</code></td>
+<td><code>&lt;程式&gt; timeout</code></td>
+</tr>
+<tr>
+<td>執行檔不存在（<code>error</code> 以 <code>ENOENT</code> 起首）</td>
+<td><code>BACKEND_UNAVAILABLE</code></td>
+<td><code>&lt;程式&gt; unavailable</code></td>
+</tr>
+<tr>
+<td>其他（非零離開碼、訊號、無法啟動、execCli 回傳異形或拋錯）</td>
+<td><code>BACKEND_FAILED</code></td>
+<td><code>&lt;程式&gt; failed</code></td>
+</tr>
+</tbody>
+</table>
+<p>逾時之歸類只看 execCli 之逾時結果（code 為 <code>TIMEOUT</code>），不看訊息或輸出文字是否含 &quot;timeout&quot;
+（打字內容含該字樣時不得被誤判為逾時；<code>errClassify</code> 亦以 <code>err.code === 'TIMEOUT'</code> 為準）。</p>
+<p>逾時時間：除 <code>type</code> 外之呼叫固定 5 秒；<code>xdotool type</code> 依該段文字長度增加：<code>min(300000, 5000 + 30 × 字數)</code> 毫秒（見 <a href="global.html#typeTimeoutMs">typeTimeoutMs</a>）。</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="backend_bkLinux.mjs.html">backend/bkLinux.mjs</a>, <a href="backend_bkLinux.mjs.html#line27">line 27</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+<div class="description usertext">
+    <p>Linux 後端：xdotool（滑鼠、鍵盤）、ImageMagick import（截圖）、free（記憶體）</p>
+<p>子程序一律經 wsemi <code>execCli(程式, 引數陣列, { timeoutMs, env })</code>（不經 shell；逾時時終止整棵行程樹）。execCli 不拋錯，回傳 <code>{ ok, error, ... }</code>：
+本模組檢查 <code>ok</code>，失敗時只拋<strong>固定詞彙</strong>之 Error（<code>&lt;程式&gt; failed</code>、<code>&lt;程式&gt; unavailable</code>、<code>&lt;程式&gt; timeout</code>，附 code），
+訊息與屬性皆不含引數、打字內容、座標、完整指令列或子程序之輸出（打字內容可能是密碼，<code>HTTP error</code> 與 console 皆不得外洩）：</p>
+<table>
+<thead>
+<tr>
+<th>情形</th>
+<th>code</th>
+<th>message</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>execCli 回報逾時（<code>error</code> 以 <code>TIMEOUT after </code> 起首，為 execCli 自己之逾時結果）</td>
+<td><code>TIMEOUT</code></td>
+<td><code>&lt;程式&gt; timeout</code></td>
+</tr>
+<tr>
+<td>執行檔不存在（<code>error</code> 以 <code>ENOENT</code> 起首）</td>
+<td><code>BACKEND_UNAVAILABLE</code></td>
+<td><code>&lt;程式&gt; unavailable</code></td>
+</tr>
+<tr>
+<td>其他（非零離開碼、訊號、無法啟動、execCli 回傳異形或拋錯）</td>
+<td><code>BACKEND_FAILED</code></td>
+<td><code>&lt;程式&gt; failed</code></td>
+</tr>
+</tbody>
+</table>
+<p>逾時之歸類只看 execCli 之逾時結果（code 為 <code>TIMEOUT</code>），不看訊息或輸出文字是否含 &quot;timeout&quot;
+（打字內容含該字樣時不得被誤判為逾時；<code>errClassify</code> 亦以 <code>err.code === 'TIMEOUT'</code> 為準）。</p>
+<p>逾時時間：除 <code>type</code> 外之呼叫固定 5 秒；<code>xdotool type</code> 依該段文字長度增加：<code>min(300000, 5000 + 30 × 字數)</code> 毫秒（見 <a href="global.html#typeTimeoutMs">typeTimeoutMs</a>）。</p>
+</div>
+
+
+
+
+
+
+
+
+        
+            
+<h4 class="name" id="TYPE_TIMEOUT_BASE_MS"><span class="type-signature type-signature-constant">(constant) </span>TYPE_TIMEOUT_BASE_MS<span class="type-signature"></span></h4>
+
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p><code>xdotool type</code> 逾時之基底（毫秒）：行程啟動、顯示器連線與收尾之餘裕，亦為非 type 之呼叫之固定逾時</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="backend_bkLinux.mjs.html">backend/bkLinux.mjs</a>, <a href="backend_bkLinux.mjs.html#line30">line 30</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+<div class="description usertext">
+    <p><code>xdotool type</code> 逾時之基底（毫秒）：行程啟動、顯示器連線與收尾之餘裕，亦為非 type 之呼叫之固定逾時</p>
+</div>
+
+
+
+
+
+
+
+
+        
+            
+<h4 class="name" id="TYPE_TIMEOUT_MAX_MS"><span class="type-signature type-signature-constant">(constant) </span>TYPE_TIMEOUT_MAX_MS<span class="type-signature"></span></h4>
+
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p><code>xdotool type</code> 逾時上限（毫秒）：卡住之 xdotool 不得無限期占住請求與 Chrome 生命週期以外之後端；超長文字請分段送出</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="backend_bkLinux.mjs.html">backend/bkLinux.mjs</a>, <a href="backend_bkLinux.mjs.html#line34">line 34</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+<div class="description usertext">
+    <p><code>xdotool type</code> 逾時上限（毫秒）：卡住之 xdotool 不得無限期占住請求與 Chrome 生命週期以外之後端；超長文字請分段送出</p>
+</div>
+
+
+
+
+
+
+
+
+        
+            
+<h4 class="name" id="TYPE_TIMEOUT_PER_CHAR_MS"><span class="type-signature type-signature-constant">(constant) </span>TYPE_TIMEOUT_PER_CHAR_MS<span class="type-signature"></span></h4>
+
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p><code>xdotool type</code> 每個字元之逾時增量（毫秒）：xdotool 預設按鍵間隔為 12 ms，取 2.5 倍（30 ms）為載入較重之桌面留餘裕</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="backend_bkLinux.mjs.html">backend/bkLinux.mjs</a>, <a href="backend_bkLinux.mjs.html#line32">line 32</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+<div class="description usertext">
+    <p><code>xdotool type</code> 每個字元之逾時增量（毫秒）：xdotool 預設按鍵間隔為 12 ms，取 2.5 倍（30 ms）為載入較重之桌面留餘裕</p>
 </div>
 
 
@@ -252,7 +588,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line63">line 63</a>
+        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line65">line 65</a>
     </li></ul></dd>
     
 
@@ -424,7 +760,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>服務監聽 port，優先序：env PORT &gt; opt.port &gt; 7000</p></td>
+            <td class="description last"><p>服務監聽 port（1~65535 之整數，不含 0；數字或十進位數字字串），優先序：env PORT &gt; opt.port &gt; 7000。未給（undefined／null／空白字串）才使用下一個來源；給了而無效即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error，不再改用 7000）</p></td>
         </tr>
 
     
@@ -1056,7 +1392,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line237">line 237</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line241">line 241</a>
     </li></ul></dd>
     
 
@@ -1215,7 +1551,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line404">line 404</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line424">line 424</a>
     </li></ul></dd>
     
 
@@ -1404,7 +1740,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line311">line 311</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line315">line 315</a>
     </li></ul></dd>
     
 
@@ -1908,6 +2244,314 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
     
 
+    <h4 class="name" id="createBkLinux"><span class="type-signature"></span>createBkLinux<span class="signature">(deps<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>建立 Linux 後端</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="backend_bkLinux.mjs.html">backend/bkLinux.mjs</a>, <a href="backend_bkLinux.mjs.html#line67">line 67</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>deps</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>依賴注入（測試用；預設為 wsemi execCli 與 chromeRss）</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>execCli</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p><code>execCli(prog, args, { timeoutMs, env })</code>，回傳 <code>{ ok, stdout, error, ... }</code></p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>display</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>X 顯示器，預設環境變數 DISPLAY，未設為 <code>:99</code></p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>getChromeRss</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>回傳 Chrome 常駐記憶體（位元組）之非同步函數</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>後端物件（screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="createGate"><span class="type-signature"></span>createGate<span class="signature">(cfg)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
@@ -1940,7 +2584,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line432">line 432</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line452">line 452</a>
     </li></ul></dd>
     
 
@@ -2094,7 +2738,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line196">line 196</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line215">line 215</a>
     </li></ul></dd>
     
 
@@ -2345,7 +2989,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line178">line 178</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line197">line 197</a>
     </li></ul></dd>
     
 
@@ -2595,7 +3239,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line514">line 514</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line534">line 534</a>
     </li></ul></dd>
     
 
@@ -2750,7 +3394,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line146">line 146</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line165">line 165</a>
     </li></ul></dd>
     
 
@@ -2904,7 +3548,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line163">line 163</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line182">line 182</a>
     </li></ul></dd>
     
 
@@ -3066,7 +3710,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line212">line 212</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line231">line 231</a>
     </li></ul></dd>
     
 
@@ -3405,7 +4049,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line108">line 108</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line112">line 112</a>
     </li></ul></dd>
     
 
@@ -3543,6 +4187,192 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 
     
 
+    <h4 class="name" id="resolvePort"><span class="type-signature"></span>resolvePort<span class="signature">(optPort, envPort)</span><span class="type-signature"> &rarr; {Integer}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>解析監聽埠：環境變數 PORT &gt; 選項 port &gt; 7000</p>
+<p>「未給」（undefined、null、空白字串）才往下一個來源找；「給了而無效」一律拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error），不再靜默改用 7000
+（使用者以為服務在 8080、實際卻在 7000，或與他人之服務撞埠）。環境變數已給（有效）時，被覆蓋之選項不檢查（維持既有之優先序語意）。</p>
+<p>檢測採 wsemi chkValue 之用途 'port'（1~65535 之整數，數字或十進位數字字串，可帶前後空白），不採 'listenPort'：
+'listenPort' 另收 0（由作業系統配發埠），但本套件之預設 token 檔與操作紀錄檔檔名含埠號（<code>token-&lt;port&gt;</code>、<code>audit-&lt;port&gt;.jsonl</code>），埠號須於啟動前確定。</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line145">line 145</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>optPort</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">*</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>選項 port</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>envPort</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">*</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>環境變數 PORT</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>1~65535</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Integer</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="resolveSecurity"><span class="type-signature"></span>resolveSecurity<span class="signature">(opt<span class="signature-attributes">opt</span>, env<span class="signature-attributes">opt</span>, ctx<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
@@ -3561,7 +4391,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line269">line 269</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line288">line 288</a>
     </li></ul></dd>
     
 
@@ -3881,7 +4711,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line43">line 43</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line47">line 47</a>
     </li></ul></dd>
     
 
@@ -4039,7 +4869,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line185">line 185</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line189">line 189</a>
     </li></ul></dd>
     
 
@@ -4221,6 +5051,166 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 
 
         
+            
+
+    
+
+    <h4 class="name" id="typeTimeoutMs"><span class="type-signature"></span>typeTimeoutMs<span class="signature">(len)</span><span class="type-signature"> &rarr; {Number}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p><code>xdotool type</code> 一段 ASCII 文字之逾時（毫秒）：<code>min(300000, 5000 + 30 × 字數)</code></p>
+<p>固定 5 秒時，約 160 字以上之文字即使 xdotool 運作正常也會被判逾時（xdotool 逐字按鍵，耗時與字數成正比）；
+加上限是為避免卡住之 xdotool 無限期占住該次請求。長度非有限非負數時視為 0（回基底）；Infinity 取上限。</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="backend_bkLinux.mjs.html">backend/bkLinux.mjs</a>, <a href="backend_bkLinux.mjs.html#line45">line 45</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>len</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>該段文字之字數（JS 字元數；type 段只含可印 ASCII，與字元數相同）</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>毫秒（5000 ~ 300000）</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Number</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
     
 
     
@@ -4240,7 +5230,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:55:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 03:32:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
