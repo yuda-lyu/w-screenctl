@@ -85,6 +85,24 @@ await server.stop({ timeout: 5000 })
 
 ## Upgrade Notes
 
+### Breaking changes（1.0.105 之後的版本起）
+
+Chrome 之 user data 資料夾由 Chrome 寫入（cookie、登入狀態），給了無效值時不再靜默改用別處或照用，改為拒絕。有效值之行為不變（路徑原字串採用、優先序仍為環境變數 > 選項 > 預設）。
+
+| 項目 | 舊行為 | 新行為 |
+|---|---|---|
+| 選項 `fdUserData` 非字串（如 `123`、`true`、`[]`、`{}`）或空字串 | 靜默改用 `./user_data` | **拒絕啟動**：拋 `SCREENCTL_CONFIG`，訊息 `refusing to start: invalid fdUserData: must be a non-empty string` |
+| 選項 `fdUserData` 為純空白 | 照用（建立名稱為空白之資料夾） | **拒絕啟動**，訊息末段為 `must be a non-blank string` |
+| 選項 `fdUserData` 含 NUL 字元 | 啟動成功，到 `POST /chrome/open` 才失敗 | **拒絕啟動**，訊息末段為 `must not contain a NUL character` |
+| 環境變數 `CHROME_USER_DATA` 為純空白 | 照用 | 視為未給，改看選項、再看預設（空字串原已如此） |
+| `POST /chrome/open` 之 `userData` 為純空白或含 NUL 字元 | 純空白照用；含 NUL 字元者回 `ok: false`，`error` 含服務端之絕對路徑 | 400 `VALIDATION`，`error` 為 `invalid userData: must be a non-blank string` 或 `invalid userData: must not contain a NUL character`；已開啟之 Chrome 不受影響 |
+| user data 資料夾無法建立（路徑為既有檔案、上層為檔案、無權限等）時之 `error` | 作業系統原訊息，含服務端之絕對路徑 | 固定訊息 `cannot create user data folder`（`code`／`retry` 不變：`UNKNOWN`／`never`） |
+
+升級時要做的事：
+
+1. 檢查程式內呼叫之 `fdUserData`：要用預設資料夾者請不給或給 `undefined`／`null`，不要給空字串。
+2. 以 `error` 文字（如 `EEXIST`、`ENOTDIR`）判斷資料夾建立失敗者，改判上表之固定訊息。
+
 ### Breaking changes（套件只匯出啟動函式；1.0.84 之後的版本起）
 
 套件入口只剩預設匯出（啟動函式），移除具名匯出 `errResponse`（路由內部之錯誤轉換函式；HTTP 回應格式不變）。舊版的主入口同時有具名與預設匯出，使 `require()` 與純 Node 之 `import` 取得物件、函式藏在 `.default`，與〈程式內呼叫〉之寫法不符。
@@ -239,7 +257,7 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 | 設定 | 選項 | 環境變數 | 預設 | 優先序 |
 |---|---|---|---|---|
 | Port | `port` | `PORT` | `7000` | 環境變數 > 選項（既有行為）。**給了但不是 1–65535 之整數即拒絕啟動**（`SCREENCTL_CONFIG`，見〈共用函式取代自寫〉）；未給（未設、`null`、空字串或全空白）才用預設 |
-| Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次啟動自動建立） | 環境變數 > 選項（既有行為） |
+| Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次開啟 Chrome 時自動建立） | 環境變數 > 選項（既有行為）。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已給時不檢查選項 |
 | 監聽位址 | `host` | `SCREENCTL_HOST` | `127.0.0.1` | 選項 > 環境變數 |
 | Bearer token | `token` | `SCREENCTL_TOKEN` | 自動產生（僅迴路位址） | 選項 > 環境變數 > token 檔 > 自動產生 |
 | token 檔 | `tokenFile` | `SCREENCTL_TOKEN_FILE` | `~/.w-screenctl/token-<port>` | 選項 > 環境變數 |
@@ -250,7 +268,7 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 | 單檔上限（位元組） | `auditLogMaxBytes` | `SCREENCTL_AUDIT_LOG_MAX_BYTES` | `5242880`（5 MiB；範圍 1024～1073741824） | 選項 > 環境變數 |
 | 輪替保留份數 | `auditLogKeep` | `SCREENCTL_AUDIT_LOG_KEEP` | `5`（範圍 0～100） | 選項 > 環境變數 |
 
-> 開關類設定（`enableEvaluate`、`enableSystem`、`auditLog`）只接受布林、`0`／`1`，或 `1/true/yes/on`、`0/false/no/off` 字串；其他型別或值（如 `2`、`[]`、`"maybe"`）**拒絕啟動**，不會被默默當成預設值。選項為 `undefined`／`null`／空白字串時視為「未給」，改看環境變數、再看預設。`auditLogFile` 給非字串同樣拒絕啟動。
+> 開關類設定（`enableEvaluate`、`enableSystem`、`auditLog`）只接受布林、`0`／`1`，或 `1/true/yes/on`、`0/false/no/off` 字串；其他型別或值（如 `2`、`[]`、`"maybe"`）**拒絕啟動**，不會被默默當成預設值。選項為 `undefined`／`null`／空白字串時視為「未給」，改看環境變數、再看預設（`fdUserData` 例外：空白字串為無效，見上表）。`auditLogFile` 給非字串同樣拒絕啟動。
 | 跨站 Origin 白名單 | `allowedOrigins`（陣列或逗號字串） | `SCREENCTL_ALLOWED_ORIGINS` | 空（全拒） | 選項 > 環境變數 |
 | 額外 Host 名稱 | `allowedHosts`（陣列或逗號字串） | `SCREENCTL_ALLOWED_HOSTS` | 空 | 選項 > 環境變數 |
 
@@ -498,7 +516,7 @@ Body：
 | `mode` | 否 | 無＝已開時回 `reused: true`（idempotent）；`"replace"`＝關掉重開；`"reuse"`＝同 idempotent，明示意圖 |
 | `window` | 否 | OS 視窗外框：`{x, y, width, height}`，位置與大小可分開給（x/y 成對、width/height 成對）；**位置與大小都未給**才套 `--start-maximized`。見下方[四個正交旋鈕](#四個正交旋鈕window--viewport--devicescalefactor-各自可選) |
 | `viewport` | 否 | 頁面邏輯尺寸 `{width, height}`（CSS 像素）；未給＝WYSIWYG，跟著實際視窗內容區。兩欄位給就都要給 |
-| `userData` | 否 | 完整 user data 路徑（覆寫 server 預設）；未給則用 server 的 `fdUserData` |
+| `userData` | 否 | 完整 user data 路徑（覆寫 server 預設）；未給則用 server 的 `fdUserData`。非字串、空字串、純空白或含 NUL 字元回 400 `VALIDATION`；資料夾無法建立時回 `error: "cannot create user data folder"` |
 | `opt.headless` | 否 | 預設 `true`（無實體視窗）；要用系統級滑鼠鍵盤 / 系統截圖操作這個 chrome，或要肉眼看畫面時給 `false` |
 | `opt.disableGpu` | 否 | 預設 `false`（使用顯卡加速）；`true` 加 `--disable-gpu` |
 | `opt.disableSandbox` | 否 | 預設 `false`（保留砂盒，較安全）；`true` 加 `--no-sandbox` |

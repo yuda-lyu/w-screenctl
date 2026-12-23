@@ -1,6 +1,5 @@
 import Hapi from '@hapi/hapi'
 import get from 'lodash-es/get.js'
-import isestr from 'wsemi/src/isestr.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import cache from 'wsemi/src/cache.mjs'
@@ -11,7 +10,7 @@ import bkWin from './backend/bkWin.mjs'
 import ChromeManager from './chromeManager.mjs'
 import { systemRoute, chromeRoute, lifecycleRoute } from './routeFactory.mjs'
 import * as S from './schemas.mjs'
-import { resolvePort, resolveSecurity, createGate, describeSecurity, persistToken } from './security.mjs'
+import { resolvePort, resolveUserData, resolveSecurity, createGate, describeSecurity, persistToken } from './security.mjs'
 import { createAuditLogger, summarizeParams } from './auditLog.mjs'
 
 
@@ -46,7 +45,7 @@ const SYSTEM_APP = { feature: 'system' }
  *
  * @param {Object} [opt={}] 輸入設定物件
  * @param {Integer} [opt.port=7000] 服務監聽 port（1~65535 之整數，不含 0；數字或十進位數字字串），優先序：env PORT > opt.port > 7000。未給（undefined／null／空白字串）才使用下一個來源；給了而無效即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error，不再改用 7000）
- * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data
+ * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data。選項未給（undefined／null）才使用預設；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）。環境變數為空字串或純空白視為未給；環境變數已給時不檢查選項
  * @param {String} [opt.host='127.0.0.1'] 監聽位址，優先序：opt.host > env SCREENCTL_HOST > 127.0.0.1。非迴路位址（如 0.0.0.0）且未提供 token 時拒絕啟動
  * @param {String} [opt.token] Bearer token（16~256 個可印字元、不含空白），優先序：opt.token > env SCREENCTL_TOKEN > token 檔 > 自動產生（僅迴路位址）。無法以任何值停用驗證
  * @param {String} [opt.tokenFile] token 檔路徑，優先序：opt.tokenFile > env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 `<家目錄>/.w-screenctl/token-<port>`（host 非預設時為 `token-<host>-<port>`；每次啟動重新產生並以暫存檔原子取代）。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL
@@ -70,11 +69,8 @@ async function WScreenctl(opt = {}) {
     // opt.backend：進階／測試用，以替身取代系統級後端（screenshot、mouse*、keyboard*、getMemoryInfo），測試才不必真的操作桌面
     const backend = get(opt, 'backend', null) || (process.platform === 'win32' ? bkWin : bkLinux)
 
-    let fdUserData = process.env.CHROME_USER_DATA
-    if (!isestr(fdUserData)) fdUserData = get(opt, 'fdUserData', null)
-    if (!isestr(fdUserData)) {
-        fdUserData = './user_data'
-    }
+    // Chrome user data 資料夾：env CHROME_USER_DATA > opt.fdUserData > ./user_data；選項給了而無效即以 SCREENCTL_CONFIG 拒絕啟動（寫入目標，不靜默改用預設）
+    const fdUserData = resolveUserData(get(opt, 'fdUserData', null), process.env.CHROME_USER_DATA)
 
     // 安全設定須在綁 port 之前解析：設定有誤或不安全（例：綁非迴路位址卻無 token）即拒絕啟動
     const sec = resolveSecurity(opt, process.env, { port })

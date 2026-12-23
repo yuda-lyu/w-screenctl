@@ -11,6 +11,7 @@ import fs from 'fs'
 import path from 'path'
 import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
+import { errResponse } from '../src/routeFactory.mjs'
 import { classify } from '../src/util/errClassify.mjs'
 
 const TMP = path.resolve('test/_tmp/unit-chromeLaunch')
@@ -263,6 +264,115 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
         })
         assert.equal(m.lastError, 'browser launch timed out')
     })
+
+    // ── user data 夾（規則帳本 UDD-02）：無效即拋固定訊息，先於關閉既有 Chrome；建夾失敗不外洩路徑 ──
+
+    const BAD_DIRS = [
+        ['undefined', undefined, 'must be a non-empty string'],
+        ['空字串', '', 'must be a non-empty string'],
+        ['數字', 123, 'must be a non-empty string'],
+        ['純空白', '   ', 'must be a non-blank string'],
+        ['全形空白', '\u3000', 'must be a non-blank string'],
+        ['含 NUL 字元', 'a\0b', 'must not contain a NUL character'],
+    ]
+
+    // 檢查失效時會於工作目錄真的建出名稱為空白之夾：只以非遞迴之 rmdir 收拾（非空夾必失敗，不會刪到別的東西）
+    const rmBlank = (v) => {
+        if (typeof v !== 'string' || v === '' || v.trim() !== '') return
+        try {
+            fs.rmdirSync(path.join(process.cwd(), v))
+        }
+        catch {}
+    }
+
+    const openErr = async (m, o) => {
+        try {
+            await m.open(o)
+        }
+        catch (e) {
+            return e
+        }
+        return null
+    }
+
+    for (const [name, v, must] of BAD_DIRS) {
+        const error = `invalid userDataDir: ${must}`
+
+        it(`UDD-02 userDataDir 為${name} → 固定訊息、不啟動；mode=replace 時既有 Chrome 不被關閉`, async () => {
+            fake = installFake()
+            const m = new ChromeManager()
+            try {
+                // 尚未開啟：拋固定訊息，不啟動
+                const e1 = await openErr(m, { userDataDir: v })
+                assert.ok(e1, 'open 應失敗')
+                assert.deepEqual(errResponse(e1), { ok: false, error, code: 'UNKNOWN', retry: 'never' })
+                assert.equal(fake.calls.persistent.length, 0)
+                assert.equal(m.isOpen(), false)
+
+                // 已開啟而 replace：拋同一訊息，使用中之 Chrome 照舊
+                await m.open({ userDataDir: path.join(TMP, 'udd-keep') })
+                const e2 = await openErr(m, { userDataDir: v, mode: 'replace' })
+                assert.ok(e2, 'replace 應失敗')
+                assert.equal(e2.message, error)
+                assert.equal(fake.calls.ctxs[0].closeCalls, 0, '不得先關閉使用中之 Chrome')
+                assert.equal(m.isOpen(), true)
+                assert.equal(m.snapshot().state, 'open')
+                assert.equal(fake.calls.persistent.length, 1)
+
+                // 沿用既有 Chrome 之路徑不使用此夾，不檢查（行為不變）
+                for (const mode of [undefined, 'reuse']) {
+                    const r = await m.open({ userDataDir: v, mode })
+                    assert.equal(r.reused, true)
+                }
+            }
+            finally {
+                rmBlank(v)
+            }
+        })
+    }
+
+    for (const [name, make] of [
+        ['夾名為既有檔案', (f) => f],
+        ['上層為檔案', (f) => path.join(f, 'sub')],
+        ['夾名為既有檔案（相對路徑）', (f) => path.relative(process.cwd(), f)],
+    ]) {
+        it(`UDD-02 建夾失敗（${name}）→ 固定訊息、帶原錯誤碼、不含路徑、不啟動；mode=replace 時既有 Chrome 不被關閉`, async () => {
+            fake = installFake()
+            const f = path.join(TMP, 'udd-file')
+            fs.writeFileSync(f, 'x')
+            const dir = make(f)
+            // 對照：同一路徑由 fs 直接建立時之原生錯誤碼（且其訊息確含路徑，外洩才有可能發生）
+            let native = null
+            try {
+                fs.mkdirSync(path.resolve(dir), { recursive: true })
+            }
+            catch (e) {
+                native = e
+            }
+            assert.ok(native && native.message.includes('udd-file'), '前提：原生錯誤之訊息含路徑')
+
+            const m = new ChromeManager()
+            const err = await openErr(m, { userDataDir: dir })
+            assert.ok(err, 'open 應失敗')
+            assert.equal(err.message, 'cannot create user data folder')
+            assert.equal(err.code, native.code)
+            assert.deepEqual(errResponse(err), { ok: false, error: 'cannot create user data folder', code: 'UNKNOWN', retry: 'never' })
+            const seen = [err.message, String(err.cause), ...Object.keys(err).map((k) => String(err[k]))].join('\n')
+            assert.ok(!seen.includes('udd-file') && !seen.includes(process.cwd()), `錯誤含路徑：${seen}`)
+            assert.equal(fake.calls.persistent.length, 0)
+
+            // 已開啟而 replace：同一錯誤，使用中之 Chrome 照舊
+            await m.open({ userDataDir: path.join(TMP, 'udd-keep') })
+            const e2 = await openErr(m, { userDataDir: dir, mode: 'replace' })
+            assert.ok(e2, 'replace 應失敗')
+            assert.equal(e2.message, 'cannot create user data folder')
+            assert.equal(e2.code, native.code)
+            assert.equal(fake.calls.ctxs[0].closeCalls, 0, '不得先關閉使用中之 Chrome')
+            assert.equal(m.isOpen(), true)
+            assert.equal(m.snapshot().state, 'open')
+            assert.equal(fake.calls.persistent.length, 1)
+        })
+    }
 
     for (const [k, v] of [['PWDEBUG', '1'], ['SELENIUM_REMOTE_URL', 'http://127.0.0.1:1/wd/hub']]) {
         it(`PW-03 不支援之環境變數 ${k} → E_ENV，替身 0 次（不啟動）`, async () => {

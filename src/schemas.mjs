@@ -1,4 +1,5 @@
 import Joi from 'joi'
+import chkPath from 'wsemi/src/chkPath.mjs'
 
 
 // 共用片段
@@ -27,6 +28,11 @@ const sViewport = Joi.object({
     width: sSize.required(),
     height: sSize.required(),
 })
+// user data 資料夾（寫入目標）：純空白與含 NUL 字元者拒收，訊息為 chkPath 之固定格式（不含輸入值）；非字串與空字串由 Joi.string() 先拒
+const sUserData = Joi.string().custom((v, helpers) => {
+    const msg = chkPath(v, 'userData', { nonBlank: true })
+    return msg === '' ? v : helpers.message({ custom: msg })
+})
 
 // /chrome/open
 //   userData：caller 想覆寫 server 預設 user data 路徑時使用；不送則用 server 啟動時定的 fdUserData
@@ -35,7 +41,7 @@ export const schemaChromeOpen = Joi.object({
     mode: Joi.string().valid('reuse', 'replace').optional(),
     window: sWindow.optional(),
     viewport: sViewport.optional(),
-    userData: Joi.string().optional(),
+    userData: sUserData.optional(),
     opt: Joi.object({
         headless: Joi.boolean().default(true),
         disableGpu: Joi.boolean().default(false),

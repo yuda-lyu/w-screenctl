@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import trim from 'wsemi/src/trim.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import chkValue from 'wsemi/src/chkValue.mjs'
 import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
 
@@ -14,6 +15,7 @@ import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
 
 export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_PORT = 7000
+export const DEFAULT_USER_DATA = './user_data'
 
 // 設定來源之環境變數名稱
 export const ENV_NAMES = {
@@ -151,6 +153,26 @@ export function resolvePort(optPort, envPort) {
     if (!isUnset(envPort)) return pick(envPort, 'PORT')
     if (!isUnset(optPort)) return pick(optPort, 'port')
     return DEFAULT_PORT
+}
+
+/**
+ * 解析 Chrome user data 資料夾：環境變數 CHROME_USER_DATA > 選項 fdUserData > `./user_data`
+ *
+ * 此夾由 Chrome 寫入，屬寫入目標：選項「給了而無效」（非字串、空字串、純空白、含 NUL 字元）一律拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error），
+ * 不靜默改用預設（使用者以為指定了位置，登入狀態卻寫到別處）。選項只有 undefined、null 視為未給，故空白字串與 port 等其他選項不同，為無效。
+ * 環境變數為空字串或純空白者視為未給；已給時，被覆蓋之選項不檢查（與 resolvePort 同一語意）。
+ * 有效值原字串回傳（不解析、不正規化；可帶尾端分隔字元），不檢查資料夾存在與否。
+ *
+ * @param {*} optUserData 選項 fdUserData
+ * @param {String} [envUserData] 環境變數 CHROME_USER_DATA
+ * @returns {String} 資料夾路徑
+ */
+export function resolveUserData(optUserData, envUserData) {
+    if (!isUnset(envUserData)) return envUserData
+    if (optUserData === undefined || optUserData === null) return DEFAULT_USER_DATA
+    const msg = chkPath(optUserData, 'fdUserData', { nonBlank: true })
+    if (msg !== '') throw configError(`refusing to start: ${msg}`)
+    return optUserData
 }
 
 

@@ -130,6 +130,17 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
         assertGuardArgs(fake.calls.persistent[0].o.args)
     })
 
+    it('UDD-02 payload.userData 指向既有檔案（字面有效而無法建夾）→ 固定訊息；回應與 console 皆不含路徑，不啟動', async () => {
+        fake = installFake()
+        const f = path.join(TMP, 'udd-file')
+        fs.writeFileSync(f, 'x')
+        const { r, out } = await h.captureConsole(() => api('POST', '/chrome/open', { userData: f }))
+        assert.deepEqual(r.json, { ok: false, error: 'cannot create user data folder', code: 'UNKNOWN', retry: 'never' })
+        assert.match(out, /\[chrome\/open\] failed: cannot create user data folder/)
+        assert.ok(!r.text.includes('udd-file') && !out.includes('udd-file'), `不得含路徑：${r.text}\n${out}`)
+        assert.equal(fake.calls.persistent.length, 0)
+    })
+
     // 啟動失敗之 HTTP 回應（spec：error 為 w-playwright 之固定詞彙、不含 Playwright 原訊息；code／retry 依 errClassify）
     const FAILS = [
         {

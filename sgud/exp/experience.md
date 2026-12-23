@@ -94,10 +94,10 @@
 
 ## 自寫通用函式改用 wsemi 與六項缺陷(2026-12-14 sc1034;規則見 rulebook〈一之六〉)
 
-- **先探測 wsemi 函式之語意,再動 src**:`chkValue` 之 `'port'`／`'listenPort'`(後者收 0)、`execCli` 永不拋錯而回 `{ ok, error }`(`error` 形如 `TIMEOUT after Ns`／`Exit code N`／`Signal: X`／`ENOENT: …`)、`pmTimeout` 之訊息 `<label> timeout[<N>ms]` 與 `code='TIMEOUT'`、`getErrorMessage` 對空 `Error` 回空字串、`maskDiagText` 之涵蓋範圍(原文、單層與兩層 JSON 跳脫、`%xx` 十六進位大小寫不拘)與 20000 字元截斷、`cache().getProxy` 會快取 `null` 之回傳值.以 `tmp` 之探針先印出實際輸出,再依之寫測試與 src;其中數項與直覺不同(`chkValue` 收 `'1e4'`、`'+5'`、`'5.0'`;`getProxy` 快取 `null`)已記入 README 之行為差異表.
+- **先探測 wsemi 函式之語意,再動 src**:`chkValue` 之 `'port'`／`'listenPort'`(後者收 0)、`execCli` 永不拋錯而回 `{ ok, error }`(`error` 形如 `TIMEOUT after Ns`／`Exit code N`／`Signal: X`／`ENOENT: …`,只供人讀;種類讀 `failReason`、`errorCode`,見〈失敗種類鍵與 user data 夾〉)、`pmTimeout` 之訊息 `<label> timeout[<N>ms]` 與 `code='TIMEOUT'`、`getErrorMessage` 對空 `Error` 回空字串、`maskDiagText` 之涵蓋範圍(原文、單層與兩層 JSON 跳脫、`%xx` 十六進位大小寫不拘)與 20000 字元截斷、`cache().getProxy` 會快取 `null` 之回傳值.以 `tmp` 之探針先印出實際輸出,再依之寫測試與 src;其中數項與直覺不同(`chkValue` 收 `'1e4'`、`'+5'`、`'5.0'`;`getProxy` 快取 `null`)已記入 README 之行為差異表.
 - **`getProxy` 之 `fun` 回 `null` 會被快取 30 秒**:`/health` 之 `getMemoryInfo()` 取不到時回 `null`,若直接當回傳值會把「取不到」快取 30 秒;改於 `fun` 內 `throw`(wsemi 對 reject 不快取),由處理器 `.catch(() => null)` 收斂為 `memory: null`.測試以替身後端分別驗 `null`、拋錯與並行共用同一次失敗.
 - **w-playwright 把任何啟動失敗改寫為 `E_LAUNCH`(訊息 `browser launch failed`)**,`E_LAUNCH_TIMEOUT` 只在其自己之逾時出現;故假造「帶 `E_LAUNCH_TIMEOUT` 之 Error 穿過 w-playwright」之測試前提不成立(探針 `probeLaunchErr` 實測).`_launch` 判本層逾時改看 `err.code === 'TIMEOUT'`(`pmTimeout` 之標記),w-playwright 之失敗不帶該標記,不會被誤判;SC7 與 SC8 之鑑別力由「覆寫 `_withDeadline` 回帶 `TIMEOUT` 標籤之錯誤」之案承擔,`E_LAUNCH` 之案只證明行為保持.
-- **逾時之判定不得取自文字**:舊寫法以訊息是否含 `timeout` 判逾時,打字內容含 "timeout" 之 `/keyboard/type` 失敗會被誤判為逾時(`retry: after_1s`).改為只看 `execCli` 之逾時結果(`error` 以 `TIMEOUT after ` 起首)→ 固定詞彙 `<prog> timeout`、`code='TIMEOUT'`;`errClassify` 先看 `err.code`,文字比對只留給外部(Playwright)之逾時.測試以「含 timeout 字樣之輸入＋一般失敗」(不是逾時)與「真逾時但引數與輸出皆無 timeout 字樣」(仍是逾時)兩個方向各測一次.
+- **逾時之判定不得取自文字**:舊寫法以訊息是否含 `timeout` 判逾時,打字內容含 "timeout" 之 `/keyboard/type` 失敗會被誤判為逾時(`retry: after_1s`).改為只看 `execCli` 之逾時結果(當時 wsemi 無種類鍵,以 `error` 起首判定;2026-12-23 起改讀 `failReason`)→ 固定詞彙 `<prog> timeout`、`code='TIMEOUT'`;`errClassify` 先看 `err.code`,文字比對只留給外部(Playwright)之逾時.測試以「含 timeout 字樣之輸入＋一般失敗」(不是逾時)與「真逾時但引數與輸出皆無 timeout 字樣」(仍是逾時)兩個方向各測一次.
 - **Linux 後端以假 xdotool 做真 HTTP 測試**:`test/tools/fakeBin.mjs` 把 node 執行檔複製成 `xdotool`(Windows 為 `.exe`)放在 `test/_tmp/<案>/bin/`,PATH 前置該夾,並以 `NODE_OPTIONS=--require=fakeBinPreload.cjs` 使它依 `cfg.json` 記錄呼叫(`calls.jsonl`)後結束(可設失敗、永不結束、每字耗時);`restore()` 還原環境變數.用真 `execCli`,故涵蓋「逾時終止行程樹、ENOENT(PATH 內找不到)、`env` 傳遞」之真實行為.本輪未以假執行檔取代 ImageMagick 之 `import`,截圖路徑只以 `execCli` 替身驗.PATH 前置使本機若有真 `xdotool` 亦不會被呼叫(呼叫紀錄為證);測試不送真鍵盤滑鼠、不開視窗.
 - **`resolvePort` 之優先序陷阱**:環境變數合法時,被它蓋掉之選項不檢查(維持「環境變數 > 選項」之既有語意);測「選項無效」時須把環境變數設為未給(`undefined`／`''`),否則有效之環境變數蓋掉選項而測不到(首輪 `unit-port` 之 false／0／NaN 案即因此鑑別力為零).
 - **`process.exit` 之測試**:`gracefulShutdown()` 終點為 `process.exit(0)`,測試以 stub 記錄呼叫並在 `finally` 還原;每個 `WScreenctl` 實例對 `process` 掛 SIGTERM／SIGINT 之 `once` 監聽(既有行為,`stop()` 不移除);`api-shutdown` 逐案啟動不同埠之實例(8784~8789),全套輸出無 `MaxListenersExceededWarning`.
@@ -108,3 +108,12 @@
 - **清理寬限以 `node:test` 之 mock timers 驅動**:`waitCleanupGrace`(`pmTimeout` 30 秒)在 `_closeInternal` 與 `_launch` 兩處;`mock.timers.enable({ apis: ['setTimeout'] })` 後 `tick(5000)` 使關閉期限逾時、再以「底層結束」或 `tick(29999)`＋`tick(1)` 驗放行時點;`_launch` 一側須等 `open()` 走到覆寫之 `_withDeadline`(經 wpw 之環境檢查為真實非同步)才可 `tick`,以真實時間輪詢旗標(`Date` 與 `setImmediate` 不受 mock),而非固定次數之 `setImmediate`;只在覆寫之 `_withDeadline` 內才啟用 mock,以免涵蓋 wpw 之內部計時器.失敗時未 `reset` 之 mock 會使 mocha 不退出,`afterEach` 一律 `mock.timers.reset()`.
 - **mutcheck 之工作者崩潰可被判成「存活」**:變異使未處理之 rejection 在測試檔結束後才發生(M002:`evaluate` 之 `await pmTimeout` 去掉 `await`),mocha parallel 之工作者崩潰、報告遺失,工具判「存活」;該檔單獨以 `--test-files` 重跑即被殺.回報時如實寫為工具誤判並附單檔重跑之結果,不當作測試缺口,也不隱瞞.
 - **維持不改之範圍**(本輪明示):`persistToken`(SC14)、`isLoopbackHost`(SC15)、`checkBearer` 之 `timingSafeEqual`(SC16)、SC17～SC28;`WScreenctl.mjs:91`(Joi 失敗之 `err.message`)與 `chromeManager.mjs` 之 `err.message` 6 處不屬 SC5 所列,維持(皆為 Error 物件,見 rulebook ERR-01 之「未套」欄).
+
+## 失敗種類鍵與 user data 夾(2026-12-23 sc1499;規則見 rulebook〈BKL-01〉〈UDD-01〉〈UDD-02〉)
+
+- **測試替身先對真函式取形狀**:以真 `execCli` 各失敗一次(不存在、離開碼、逾時、引數含 NUL、驗證不過、輸出截斷),把 `failReason`、`errorCode`、`code`、`error` 印出後才寫替身;種類由各案明給,替身內不以文字推導,否則等於把舊的文字比對搬進測試.Windows 上以訊號結束者得 `exit` 而非 `signal`.
+- **驗「只看種類鍵」要讓文字與種類故意不符**:文字吻合時,改回文字比對之寫法也會過.判準表每格以「真實文字、舊前綴 `TIMEOUT after`、舊前綴 `ENOENT`」三種文字各測一次.
+- **字面有效之路徑仍會在建夾時失敗,且 Node 訊息含絕對路徑**:`EEXIST`(既有檔案)、`ENOTDIR`(上層為檔案)之 `message` 帶完整路徑並原樣進 HTTP `error`.入口檢查擋不住此類值,須在 `mkdirSync` 處改固定訊息;HTTP 回應與 console 兩個出口都要斷言.
+- **純空白路徑在 Windows 之陷阱**:`mkdirSync('   ')` 會真的建出名為空白之資料夾;測試清理這種夾只用非遞迴之 `rmdirSync`(夾應為空),不用遞迴刪除:尾端空白在部分 API 會被去掉而指到上層夾.
+- **檢查放在副作用之前,並寫明哪些路徑不檢查**:`replace` 原本先關閉使用中之 Chrome,才在啟動時發現夾無效;移到關閉之前後,沿用既有 Chrome 之路徑不使用此夾,故不檢查(行為不變,有案釘住).
+- **排測試鎖可能等數十分鐘,在工作樹等會擋住改碼**:基準與修前紅改在 `./tmp/<案>/…/w-screenctl/` 之副本跑(資料夾同名,仍受同一套件之鎖約束;`node_modules` 向上解析到本庫).mocha 以本庫之 `node_modules/mocha/bin/mocha.js` 直接起,不用 `npx`(副本內無此套件,會轉而連網安裝).

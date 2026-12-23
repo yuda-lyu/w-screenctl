@@ -14,7 +14,10 @@ import path from 'node:path'
 import * as bk from '../src/backend/bkLinux.mjs'
 
 const OK = { ok: true, stdout: '', stderr: '', code: 0, error: '', durationMs: 1, pid: 1, attempts: 1 }
-const FAIL = (error, extra = {}) => ({ ok: false, stdout: '', stderr: '', code: 1, error, durationMs: 1, pid: 1, attempts: 1, ...extra })
+// 失敗結果之形狀照 wsemi execCli 之實際回傳（真 execCli 各種失敗取一次核對）：必帶 failReason，errorCode 只在 failReason 為 'error'（未能啟動）時有。
+// 種類由各案明給（kind 為 failReason，或 { failReason, errorCode }），不在替身內以 error 文字推導；kind 為 null 即無此二鍵（異形）
+const FAIL = (kind, error, extra = {}) => ({ ok: false, stdout: '', stderr: '', code: 1, error, ...(typeof kind === 'string' ? { failReason: kind } : kind), durationMs: 1, pid: 1, attempts: 1, ...extra })
+const NO_EXE = { failReason: 'error', errorCode: 'ENOENT' }
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5])
 
 // execCli 替身：記錄呼叫；plan(prog, args, opt) 回傳結果物件（可為 async）；預設成功
@@ -135,7 +138,7 @@ describe('bkLinux（以 execCli 替身）', () => {
         const SECRET = 'Zq7#hunter2-SECRET'
 
         // 各種子程序之失敗形狀（皆為 wsemi execCli 之實際 error 格式）；stderr、stdout 刻意回顯引數（真實工具常如此）
-        const echo = (error, extra = {}) => FAIL(error, { stderr: `xdotool: error: ${SECRET}`, stdout: `typed ${SECRET}`, ...extra })
+        const echo = (kind, error, extra = {}) => FAIL(kind, error, { stderr: `xdotool: error: ${SECRET}`, stdout: `typed ${SECRET}`, ...extra })
 
         const callers = [
             ['mouseClick', (b) => b.mouseClick(31337, 4242)],
@@ -149,7 +152,7 @@ describe('bkLinux（以 execCli 替身）', () => {
 
         for (const [name, call] of callers) {
             it(`[SC-D2] ${name}：非零離開碼 → 固定訊息 "xdotool failed"、code BACKEND_FAILED，無任何引數或輸出`, async () => {
-                const { b } = make(() => echo('Exit code 1'))
+                const { b } = make(() => echo('exit', 'Exit code 1'))
                 const err = await rejection(() => call(b))
                 assert.equal(err.message, 'xdotool failed')
                 assert.equal(err.code, 'BACKEND_FAILED')
@@ -160,21 +163,21 @@ describe('bkLinux（以 execCli 替身）', () => {
         }
 
         it('[SC-D2] 訊號結束（Signal: X）→ 固定訊息 xdotool failed', async () => {
-            const { b } = make(() => echo('Signal: SIGSEGV', { code: null }))
+            const { b } = make(() => echo('signal', 'Signal: SIGSEGV', { code: null }))
             const err = await rejection(() => b.keyboardType(SECRET))
             assert.equal(err.message, 'xdotool failed')
             assert.equal(err.code, 'BACKEND_FAILED')
         })
 
         it('[SC-D2] 執行檔不存在（ENOENT）→ 固定訊息 "xdotool unavailable"、code BACKEND_UNAVAILABLE，不帶 execCli 之原文', async () => {
-            const { b } = make(() => FAIL('ENOENT: spawn xdotool ENOENT', { code: null, stderr: '' }))
+            const { b } = make(() => FAIL(NO_EXE, 'ENOENT: spawn xdotool ENOENT', { code: null, pid: undefined }))
             const err = await rejection(() => b.keyboardKey('Return'))
             assert.equal(err.message, 'xdotool unavailable')
             assert.equal(err.code, 'BACKEND_UNAVAILABLE')
         })
 
         it('[SC-D2] 其他無法啟動之錯誤（EACCES 等）→ xdotool failed（不當成 unavailable）', async () => {
-            const { b } = make(() => FAIL('EACCES: permission denied', { code: null }))
+            const { b } = make(() => FAIL({ failReason: 'error', errorCode: 'EACCES' }, 'EACCES: permission denied', { code: null, pid: undefined }))
             const err = await rejection(() => b.keyboardKey('Return'))
             assert.equal(err.message, 'xdotool failed')
         })
@@ -197,9 +200,9 @@ describe('bkLinux（以 execCli 替身）', () => {
             assert.ok(!visible(err).includes(SECRET))
         })
 
-        it('[SC-D2] 逾時由 execCli 之逾時結果（error 為 TIMEOUT after …）判定 → 固定訊息 "xdotool timeout"、code TIMEOUT', async () => {
-            for (const error of ['TIMEOUT after 5s', 'TIMEOUT after 0.5s', 'TIMEOUT after 5s(子進程未能結束)']) {
-                const { b } = make(() => FAIL(error, { code: null, stderr: '' }))
+        it('[SC-D2] 逾時由 execCli 之逾時結果（failReason 為 timeout、stuck）判定 → 固定訊息 "xdotool timeout"、code TIMEOUT', async () => {
+            for (const [kind, error] of [['timeout', 'TIMEOUT after 5s'], ['timeout', 'TIMEOUT after 0.5s'], ['stuck', 'TIMEOUT after 5s(子進程未能結束)']]) {
+                const { b } = make(() => FAIL(kind, error, { code: null }))
                 const err = await rejection(() => b.keyboardKey('Return'))
                 assert.equal(err.message, 'xdotool timeout', error)
                 assert.equal(err.code, 'TIMEOUT', error)
@@ -207,25 +210,86 @@ describe('bkLinux（以 execCli 替身）', () => {
         })
 
         it('[SC-D2] 逾時之歸類不取決於打字內容或輸出文字：含 "timeout" 之文字＋一般失敗 → 不是 TIMEOUT', async () => {
-            const { b } = make(() => FAIL('Exit code 1', { stderr: 'timeout timed out Timeout', stdout: 'timeout' }))
+            const { b } = make(() => FAIL('exit', 'Exit code 1', { stderr: 'timeout timed out Timeout', stdout: 'timeout' }))
             const err = await rejection(() => b.keyboardType('please timeout now, timed out?'))
             assert.equal(err.code, 'BACKEND_FAILED')
             assert.ok(!/timeout|timed?\s?out/i.test(err.message), `訊息不得含 timeout 字樣：${err.message}`)
         })
 
         it('[SC-D2] 反向：真逾時但引數與輸出皆無 timeout 字樣 → 仍為 TIMEOUT', async () => {
-            const { b } = make(() => FAIL('TIMEOUT after 5s', { code: null, stderr: '', stdout: '' }))
+            const { b } = make(() => FAIL('timeout', 'TIMEOUT after 5s', { code: null }))
             const err = await rejection(() => b.mouseClick(1, 2))
             assert.equal(err.code, 'TIMEOUT')
         })
 
         it('[SC-D2] 多段 type 於第二段失敗：中止，不再呼叫後續段，錯誤仍為固定詞彙', async () => {
             let n = 0
-            const { b, calls } = make(() => (++n === 2 ? echo('Exit code 1') : OK))
+            const { b, calls } = make(() => (++n === 2 ? echo('exit', 'Exit code 1') : OK))
             const err = await rejection(() => b.keyboardType(`a中${SECRET}`))
             assert.equal(err.message, 'xdotool failed')
             assert.equal(calls.length, 2, '第 2 次失敗即停止')
         })
+    })
+
+
+    // spec（BKL-01）：失敗種類一律讀 execCli 結果之 failReason、errorCode，不比對 error 文字。
+    // 每案之 error 文字刻意與種類不符，使「依文字判定」之寫法必然轉紅
+    describe('SC-n1：失敗種類只看 failReason 與 errorCode，不看 error 文字', () => {
+
+        const classifyOf = async (r) => {
+            const { b } = make(() => r)
+            const err = await rejection(() => b.keyboardKey('Return'))
+            return [err.code, err.message]
+        }
+        const TIMEOUT = ['TIMEOUT', 'xdotool timeout']
+        const NO_PROG = ['BACKEND_UNAVAILABLE', 'xdotool unavailable']
+        const FAILED = ['BACKEND_FAILED', 'xdotool failed']
+
+        it('[SC-n1] ①failReason 為 timeout 而 error 文字不同 → TIMEOUT', async () => {
+            assert.deepEqual(await classifyOf(FAIL('timeout', '逾時 5s', { code: null })), TIMEOUT)
+        })
+
+        it('[SC-n1] ②failReason 為 stuck 而 error 文字不同 → TIMEOUT', async () => {
+            assert.deepEqual(await classifyOf(FAIL('stuck', '子進程未能結束', { code: null })), TIMEOUT)
+        })
+
+        it('[SC-n1] ③failReason 為 exit 而 error 以 "TIMEOUT after " 起首 → BACKEND_FAILED', async () => {
+            assert.deepEqual(await classifyOf(FAIL('exit', 'TIMEOUT after 5s')), FAILED)
+        })
+
+        it('[SC-n1] ④failReason 為 error、errorCode 為 ENOENT 而 error 文字不同 → BACKEND_UNAVAILABLE', async () => {
+            assert.deepEqual(await classifyOf(FAIL(NO_EXE, '找不到執行檔', { code: null })), NO_PROG)
+        })
+
+        it('[SC-n1] ⑤failReason 為 error、errorCode 為 EACCES 而 error 以 "ENOENT" 起首 → BACKEND_FAILED', async () => {
+            assert.deepEqual(await classifyOf(FAIL({ failReason: 'error', errorCode: 'EACCES' }, 'ENOENT: x', { code: null })), FAILED)
+        })
+
+        // 判準表：failReason 9 種（含無此鍵）× errorCode（ENOENT、EACCES、無）；每格另以三種 error 文字各驗一次（吻合舊逾時起首、吻合舊 ENOENT 起首、皆不吻合），共 81 格
+        const TABLE = [
+            // failReason, errorCode=ENOENT, errorCode=EACCES, 無 errorCode
+            ['error', NO_PROG, FAILED, FAILED],
+            ['params', FAILED, FAILED, FAILED],
+            ['timeout', TIMEOUT, TIMEOUT, TIMEOUT],
+            ['stuck', TIMEOUT, TIMEOUT, TIMEOUT],
+            ['exit', FAILED, FAILED, FAILED],
+            ['signal', FAILED, FAILED, FAILED],
+            ['validate', FAILED, FAILED, FAILED],
+            ['truncated', FAILED, FAILED, FAILED],
+            [null, FAILED, FAILED, FAILED], // 無 failReason：不退回文字判定
+        ]
+        const TEXTS = ['TIMEOUT after 5s', 'ENOENT: spawn xdotool ENOENT', 'other text']
+
+        for (const [reason, ...wants] of TABLE) {
+            it(`[SC-n1] 判準表：failReason ${reason === null ? '不存在' : `為 ${reason}`} × errorCode 3 種 × error 文字 3 種`, async () => {
+                for (const [i, errorCode] of ['ENOENT', 'EACCES', null].entries()) {
+                    for (const text of TEXTS) {
+                        const kind = { ...(reason === null ? {} : { failReason: reason }), ...(errorCode === null ? {} : { errorCode }) }
+                        assert.deepEqual(await classifyOf(FAIL(kind, text)), wants[i], `errorCode=${errorCode}、error=${text}`)
+                    }
+                }
+            })
+        }
     })
 
 
@@ -328,7 +392,7 @@ describe('bkLinux（以 execCli 替身）', () => {
             const { b } = make((prog, args) => {
                 file = args[args.length - 1]
                 fs.writeFileSync(file, PNG)
-                return FAIL('Exit code 1', { stderr: `import: unable to open X server ${file}` })
+                return FAIL('exit', 'Exit code 1', { stderr: `import: unable to open X server ${file}` })
             })
             const err = await rejection(() => b.screenshot(null))
             assert.equal(err.message, 'import failed')
@@ -342,7 +406,7 @@ describe('bkLinux（以 execCli 替身）', () => {
             const { b } = make((prog, args) => {
                 file = args[args.length - 1]
                 fs.writeFileSync(file, PNG)
-                return FAIL('TIMEOUT after 5s', { code: null })
+                return FAIL('timeout', 'TIMEOUT after 5s', { code: null })
             })
             const err = await rejection(() => b.screenshot(null))
             assert.equal(err.message, 'import timeout')
@@ -381,7 +445,7 @@ describe('bkLinux（以 execCli 替身）', () => {
         })
 
         it('free 失敗（任何形狀）或輸出無法解析 → null，不拋錯（修前同）', async () => {
-            for (const r of [FAIL('Exit code 1'), FAIL('ENOENT: x', { code: null }), FAIL('TIMEOUT after 5s'), { ...OK, stdout: '' }, { ...OK, stdout: 'garbage' }, undefined]) {
+            for (const r of [FAIL('exit', 'Exit code 1'), FAIL(NO_EXE, 'ENOENT: x', { code: null }), FAIL('timeout', 'TIMEOUT after 5s'), { ...OK, stdout: '' }, { ...OK, stdout: 'garbage' }, undefined]) {
                 const { b } = make(() => r, { getChromeRss: async () => 1 })
                 assert.equal(await b.getMemoryInfo(), null)
             }

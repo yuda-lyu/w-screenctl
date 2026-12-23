@@ -8,17 +8,17 @@ import { getChromeRss as getChromeRssDefault } from '../util/chromeRss.mjs'
 /**
  * Linux 後端：xdotool（滑鼠、鍵盤）、ImageMagick import（截圖）、free（記憶體）
  *
- * 子程序一律經 wsemi `execCli(程式, 引數陣列, { timeoutMs, env })`（不經 shell；逾時時終止整棵行程樹）。execCli 不拋錯，回傳 `{ ok, error, ... }`：
+ * 子程序一律經 wsemi `execCli(程式, 引數陣列, { timeoutMs, env })`（不經 shell；逾時時終止整棵行程樹）。execCli 不拋錯，回傳 `{ ok, error, failReason, errorCode, ... }`：
  * 本模組檢查 `ok`，失敗時只拋**固定詞彙**之 Error（`<程式> failed`、`<程式> unavailable`、`<程式> timeout`，附 code），
  * 訊息與屬性皆不含引數、打字內容、座標、完整指令列或子程序之輸出（打字內容可能是密碼，`HTTP error` 與 console 皆不得外洩）：
  *
  * | 情形 | code | message |
  * | --- | --- | --- |
- * | execCli 回報逾時（`error` 以 `TIMEOUT after ` 起首，為 execCli 自己之逾時結果） | `TIMEOUT` | `<程式> timeout` |
- * | 執行檔不存在（`error` 以 `ENOENT` 起首） | `BACKEND_UNAVAILABLE` | `<程式> unavailable` |
- * | 其他（非零離開碼、訊號、無法啟動、execCli 回傳異形或拋錯） | `BACKEND_FAILED` | `<程式> failed` |
+ * | 逾時（`failReason` 為 `timeout`，或逾時後未能結束之 `stuck`） | `TIMEOUT` | `<程式> timeout` |
+ * | 執行檔不存在（`failReason` 為 `error` 且 `errorCode` 為 `ENOENT`） | `BACKEND_UNAVAILABLE` | `<程式> unavailable` |
+ * | 其他（非零離開碼、訊號、其他原因無法啟動、引數無效；execCli 回傳異形、無 `failReason` 或拋錯） | `BACKEND_FAILED` | `<程式> failed` |
  *
- * 逾時之歸類只看 execCli 之逾時結果（code 為 `TIMEOUT`），不看訊息或輸出文字是否含 "timeout"
+ * 失敗種類只看 execCli 結果之機器可讀欄位 `failReason` 與 `errorCode`，不比對 `error` 文字，亦不看訊息或輸出文字是否含 "timeout"
  * （打字內容含該字樣時不得被誤判為逾時；`errClassify` 亦以 `err.code === 'TIMEOUT'` 為準）。
  *
  * 逾時時間：除 `type` 外之呼叫固定 5 秒；`xdotool type` 依該段文字長度增加：`min(300000, 5000 + 30 × 字數)` 毫秒（見 {@link typeTimeoutMs}）。
@@ -47,11 +47,11 @@ export function typeTimeoutMs(len) {
     return Math.min(TYPE_TIMEOUT_MAX_MS, TYPE_TIMEOUT_BASE_MS + TYPE_TIMEOUT_PER_CHAR_MS * len)
 }
 
-// execCli 結果 → 固定詞彙之錯誤（不取用結果之任何輸出文字）
+// execCli 結果 → 固定詞彙之錯誤：依 failReason、errorCode 分類（不比對 error 文字，不取用結果之任何輸出文字）
 function failure(prog, r) {
-    const error = r && typeof r.error === 'string' ? r.error : ''
-    if (error.startsWith('TIMEOUT after ')) return genErr('TIMEOUT', `${prog} timeout`)
-    if (error.startsWith('ENOENT')) return genErr('BACKEND_UNAVAILABLE', `${prog} unavailable`)
+    const reason = r?.failReason
+    if (reason === 'timeout' || reason === 'stuck') return genErr('TIMEOUT', `${prog} timeout`)
+    if (reason === 'error' && r.errorCode === 'ENOENT') return genErr('BACKEND_UNAVAILABLE', `${prog} unavailable`)
     return genErr('BACKEND_FAILED', `${prog} failed`)
 }
 
@@ -59,7 +59,7 @@ function failure(prog, r) {
  * 建立 Linux 後端
  *
  * @param {Object} [deps={}] 依賴注入（測試用；預設為 wsemi execCli 與 chromeRss）
- * @param {Function} [deps.execCli] `execCli(prog, args, { timeoutMs, env })`，回傳 `{ ok, stdout, error, ... }`
+ * @param {Function} [deps.execCli] `execCli(prog, args, { timeoutMs, env })`，回傳 `{ ok, stdout, failReason, errorCode, ... }`（失敗種類只讀後兩者，形狀須同 wsemi execCli）
  * @param {String} [deps.display] X 顯示器，預設環境變數 DISPLAY，未設為 `:99`
  * @param {Function} [deps.getChromeRss] 回傳 Chrome 常駐記憶體（位元組）之非同步函數
  * @returns {Object} 後端物件（screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）

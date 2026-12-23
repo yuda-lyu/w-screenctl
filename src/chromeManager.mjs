@@ -1,6 +1,8 @@
 import { mkdirSync } from 'fs'
 import path from 'path'
 import wpw from 'w-playwright'
+import chkPath from 'wsemi/src/chkPath.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import pmKeyMutex from 'wsemi/src/pmKeyMutex.mjs'
 
@@ -120,6 +122,10 @@ class ChromeManager {
                 }
             }
 
+            // 至此確定要啟動：先驗並建立 user data 夾，無效或建不出即拋固定訊息，不動使用中之 Chrome（replace 不得先關舊的才發現夾不能用）；
+            // 上面之沿用路徑不使用此夾，故不檢查
+            const dir = this._prepUserDataDir(opts.userDataDir)
+
             if (this.isOpen() && mode === 'replace') {
                 await this._closeInternal()
             }
@@ -128,7 +134,7 @@ class ChromeManager {
                 this.context = null
             }
 
-            return this._launch(opts)
+            return this._launch(opts, dir)
         })
     }
 
@@ -157,9 +163,26 @@ class ChromeManager {
         return this._opMutex(LIFECYCLE_KEY, fn)
     }
 
-    async _launch(opts) {
-        const { url, window, viewport, userDataDir, opt = {} } = opts
-        if (!userDataDir) throw new Error('userDataDir required')
+    // 驗證並建立 user data 夾，回傳交給 w-playwright 之絕對路徑
+    // 以絕對路徑交給 w-playwright（其介面要求非空之 userDataDir 為絕對路徑）：只解析相對路徑、絕對路徑原字串照交，
+    // 與 Playwright 用戶端原本之處理相同（絕對路徑不做字面正規化，含 `..` 與符號連結之語意不變），資料夾不變
+    _prepUserDataDir(userDataDir) {
+        const msg = chkPath(userDataDir, 'userDataDir', { nonBlank: true })
+        if (msg !== '') throw new Error(msg)
+        const dir = path.isAbsolute(userDataDir) ? userDataDir : path.resolve(userDataDir)
+        try {
+            mkdirSync(dir, { recursive: true })
+        }
+        catch (err) {
+            // Node 原生訊息含絕對路徑，會經 HTTP 回應與 console 外流：改固定訊息，只留原錯誤碼（EEXIST、ENOTDIR、EACCES…）於 code
+            throw genErr(err.code, 'cannot create user data folder')
+        }
+        return dir
+    }
+
+    // dir：_prepUserDataDir() 已驗證並建立之絕對路徑
+    async _launch(opts, dir) {
+        const { url, window, viewport, opt = {} } = opts
 
         const headless = opt.headless !== false
         const disableGpu = opt.disableGpu === true
@@ -190,11 +213,6 @@ class ChromeManager {
         if (hasViewport) {
             _viewport = { width: viewport.width, height: viewport.height }
         }
-
-        // 以絕對路徑交給 w-playwright（其介面要求非空之 userDataDir 為絕對路徑）：只解析相對路徑、絕對路徑原字串照交，
-        // 與 Playwright 用戶端原本之處理相同（絕對路徑不做字面正規化，含 `..` 與符號連結之語意不變），資料夾不變
-        const dir = path.isAbsolute(userDataDir) ? userDataDir : path.resolve(userDataDir)
-        mkdirSync(dir, { recursive: true })
 
         const ctxOpts = {
             channel: 'chrome',
