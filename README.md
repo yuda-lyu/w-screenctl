@@ -87,7 +87,7 @@ await server.stop({ timeout: 5000 })
 
 ### Breaking changes（1.0.105 之後的版本起）
 
-Chrome 之 user data 資料夾由 Chrome 寫入（cookie、登入狀態），給了無效值時不再靜默改用別處或照用，改為拒絕。有效值之行為不變（路徑原字串採用、優先序仍為環境變數 > 選項 > 預設）。
+Chrome 之 user data 資料夾由 Chrome 寫入（cookie、登入狀態），給了無效值時不再靜默改用別處或照用，改為拒絕。有效值之行為不變（路徑原字串採用、優先序仍為環境變數 > 選項 > 預設）。另新增請求目標之檢查（表末列）。
 
 | 項目 | 舊行為 | 新行為 |
 |---|---|---|
@@ -97,6 +97,7 @@ Chrome 之 user data 資料夾由 Chrome 寫入（cookie、登入狀態），給
 | 環境變數 `CHROME_USER_DATA` 為純空白 | 照用 | 視為未給，改看選項、再看預設（空字串原已如此） |
 | `POST /chrome/open` 之 `userData` 為純空白或含 NUL 字元 | 純空白照用；含 NUL 字元者回 `ok: false`，`error` 含服務端之絕對路徑 | 400 `VALIDATION`，`error` 為 `invalid userData: must be a non-blank string` 或 `invalid userData: must not contain a NUL character`；已開啟之 Chrome 不受影響 |
 | user data 資料夾無法建立（路徑為既有檔案、上層為檔案、無權限等）時之 `error` | 作業系統原訊息，含服務端之絕對路徑 | 固定訊息 `cannot create user data folder`（`code`／`retry` 不變：`UNKNOWN`／`never`） |
+| 請求目標不含路徑（1.0.106 之後的版本起） | 不檢查 | 400 `VALIDATION`，`error` 為 `invalid request target: must include a path`；記入操作紀錄。其餘請求之行為不變 |
 
 升級時要做的事：
 
@@ -298,6 +299,7 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 
 | HTTP | `code` | 觸發 |
 |---|---|---|
+| 400 | `VALIDATION` | 請求目標不含路徑（在 `Host`、`Origin` 檢查之後判定，不論有無 token） |
 | 401 | `UNAUTHORIZED` | 缺 `Authorization`、方案不是 Bearer、token 錯（附 `WWW-Authenticate: Bearer`） |
 | 403 | `FORBIDDEN_HOST` | `Host` 標頭不在白名單 |
 | 403 | `FORBIDDEN_ORIGIN` | 請求帶 `Origin` 且不在 `allowedOrigins` |
@@ -308,7 +310,7 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 
 ### 操作紀錄（audit log）
 
-預設開啟。每次經 HTTP 的**控制動作**（系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`，與 `/chrome/*` 含 open／navigate／evaluate／screenshot／頁面級滑鼠鍵盤／`GET /chrome`／`DELETE /chrome`）與每次**被拒絕的請求**（401／403：缺或錯 token、`Origin`／`Host` 被擋、evaluate 未開、系統級已關閉）各記一行 JSON（JSONL）。**不記**：公開的 `GET /health` 成功、未註冊路徑的 404、預檢成功。
+預設開啟。每次經 HTTP 的**控制動作**（系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`，與 `/chrome/*` 含 open／navigate／evaluate／screenshot／頁面級滑鼠鍵盤／`GET /chrome`／`DELETE /chrome`）與每次**被拒絕的請求**（400／401／403：請求目標不含路徑、缺或錯 token、`Origin`／`Host` 被擋、evaluate 未開、系統級已關閉）各記一行 JSON（JSONL）。**不記**：公開的 `GET /health` 成功、未註冊路徑的 404、預檢成功。
 
 ```jsonl
 {"ts":"2026-10-26T06:30:01.123Z","method":"POST","path":"/mouse/click","ip":"127.0.0.1","status":200,"ms":14,"ok":true,"params":{"x":960,"y":540,"button":1}}
@@ -322,11 +324,11 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 | 欄位 | 說明 |
 |---|---|
 | `ts` | 請求到達時間（ISO 8601，UTC） |
-| `method`／`path` | HTTP 方法與路徑（不含查詢字串；超長截斷 200 字元） |
+| `method`／`path` | HTTP 方法與路徑（不含查詢字串；超長截斷 200 字元；請求目標不含路徑者為空字串） |
 | `ip` | 連線的來源位址（請求一開始即取下之 socket 位址，客戶端中途斷線仍有；**不採信** `X-Forwarded-For` 等可偽造標頭；IPv4-mapped 位址正規化為 IPv4） |
 | `status`／`ms` | HTTP 狀態碼與處理耗時（毫秒）；客戶端中途斷線時動作照常完成並照記（`status` 為伺服器端產生之回應碼） |
 | `ok`／`code` | 回應本體的 `ok`（本體沒有 `ok` 者，如 `GET /chrome` 的狀態快照，以 HTTP 狀態推導）與穩定代碼（如 `CHROME_NOT_OPEN`、`VALIDATION`；只收全大寫底線格式）；HTTP 200 而 `ok:false` 代表動作被受理但失敗。不記錯誤訊息全文 |
-| `denied` | 僅被閘門拒絕時出現：`UNAUTHORIZED`、`FORBIDDEN_HOST`、`FORBIDDEN_ORIGIN`、`EVALUATE_DISABLED`、`SYSTEM_DISABLED` |
+| `denied` | 僅被閘門拒絕時出現：`UNAUTHORIZED`、`FORBIDDEN_HOST`、`FORBIDDEN_ORIGIN`、`EVALUATE_DISABLED`、`SYSTEM_DISABLED`、`VALIDATION`（請求目標不含路徑；payload 驗證失敗者只有 `code`，沒有本欄） |
 | `origin`／`host` | 僅 `FORBIDDEN_ORIGIN`／`FORBIDDEN_HOST` 時附上，便於追查：只記通過語法檢查之值（`origin` 只留 `scheme://host[:port]`，去除帳密、路徑、查詢字串；`host` 為 `host[:port]`），其餘記 `<invalid>` |
 | `params` | 參數摘要（下表）；被拒絕、或驗證失敗（400）的請求不附 |
 
@@ -405,7 +407,7 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 | `FORBIDDEN_ORIGIN` | 請求帶 `Origin` 且不在 `allowedOrigins`，即跨站請求（HTTP 403） |
 | `EVALUATE_DISABLED` | `/chrome/evaluate` 未開啟（HTTP 403） |
 | `SYSTEM_DISABLED` | 系統級端點已關閉（HTTP 403） |
-| `VALIDATION` | Joi schema 拒絕 payload（HTTP 400） |
+| `VALIDATION` | Joi schema 拒絕 payload，或請求目標不含路徑（HTTP 400） |
 | `CHROME_NOT_OPEN` | chrome 不是 open（含 caller 操作期間 chromium 死亡） |
 | `TIMEOUT` | 錯誤帶 `code: 'TIMEOUT'`（本套件之 launch / goto / evaluate / close 逾時，及 Linux 後端 `<程式> timeout`），或訊息含 timeout 字樣（其他來源，如 Playwright 自己之逾時） |
 | `UNKNOWN` | 都不命中 → fallback never |

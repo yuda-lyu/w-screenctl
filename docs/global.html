@@ -576,10 +576,11 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 <li>只綁 127.0.0.1；綁其他位址須自行提供 token，否則拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）</li>
 <li>除 <code>GET /health</code> 外所有端點須 <code>Authorization: Bearer &lt;token&gt;</code>（定時比較）。token 未給時啟動自動產生並寫入 token 檔</li>
 <li>預設不開 CORS；Host 標頭須為本機名稱（擋 DNS rebinding）；帶 Origin 之請求預設一律拒絕，可由 <code>allowedOrigins</code> 放行白名單</li>
-<li><code>/chrome/evaluate</code> 預設關閉（403），須 <code>enableEvaluate</code> 顯式開啟
+<li><code>/chrome/evaluate</code> 預設關閉（403），須 <code>enableEvaluate</code> 顯式開啟</li>
+<li>請求目標不含路徑者（通過 Host／Origin 檢查後）回 400，<code>code</code> 為 <code>VALIDATION</code>，不論有無 token
 新增之安全選項優先序皆為：選項 &gt; 環境變數 &gt; 預設（<code>port</code>、<code>fdUserData</code> 維持既有之環境變數優先）</li>
 </ul>
-<p>操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被閘門拒絕之請求（401／403）各記一行 JSON 到紀錄檔。
+<p>操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被閘門拒絕之請求（400／401／403）各記一行 JSON 到紀錄檔。
 內容：時間（ISO）、方法、路徑、來源 IP、狀態碼、耗時、結果（ok／code）、不含機敏內容之參數摘要（座標、鍵名可記；/keyboard/type 與 /chrome/keyboard/type 只記文字長度；
 /chrome/evaluate 只記 script 長度與 SHA-256；網址去除查詢字串；單一可印字元之按鍵不記字面）；拒絕事件記拒絕原因（denied）。<strong>token、請求本體一律不記</strong>。
 紀錄檔超過上限即輪替；寫檔失敗不影響請求（console 警告一次）。可關閉系統級端點（<code>enableSystem: false</code>）供只需操控 Chrome 之情境。</p></li></ul></dd>
@@ -588,7 +589,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line64">line 64</a>
+        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line65">line 65</a>
     </li></ul></dd>
     
 
@@ -1551,7 +1552,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line446">line 446</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line447">line 447</a>
     </li></ul></dd>
     
 
@@ -2566,7 +2567,8 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 <p>onRequest（先於路由比對，涵蓋所有請求含 404 與 CORS 預檢）：</p>
 <ul>
 <li>Host 標頭須在白名單（綁迴路時為本機名稱）→ 擋 DNS rebinding</li>
-<li>帶 Origin 之請求須在 allowedOrigins（預設空＝一律拒絕）→ 擋跨站
+<li>帶 Origin 之請求須在 allowedOrigins（預設空＝一律拒絕）→ 擋跨站</li>
+<li>請求目標不含路徑者（request.path 為空字串）→ 400 VALIDATION，不論有無 token；只看路徑是否為空，其餘請求不受影響
 onPreAuth（路由比對後，先於 payload 解析與 Joi 驗證）：</li>
 <li>options.app.public === true 之路由（目前僅 GET /health）免 token</li>
 <li>其餘一律須 Bearer token（預設拒絕，不特別放行任何 method）</li>
@@ -2584,7 +2586,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line474">line 474</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line476">line 476</a>
     </li></ul></dd>
     
 
@@ -2738,7 +2740,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line237">line 237</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line238">line 238</a>
     </li></ul></dd>
     
 
@@ -2989,7 +2991,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line219">line 219</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line220">line 220</a>
     </li></ul></dd>
     
 
@@ -3239,7 +3241,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line556">line 556</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line562">line 562</a>
     </li></ul></dd>
     
 
@@ -3394,7 +3396,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line187">line 187</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line188">line 188</a>
     </li></ul></dd>
     
 
@@ -3548,7 +3550,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line204">line 204</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line205">line 205</a>
     </li></ul></dd>
     
 
@@ -3710,7 +3712,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line253">line 253</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line254">line 254</a>
     </li></ul></dd>
     
 
@@ -4207,7 +4209,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line147">line 147</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line148">line 148</a>
     </li></ul></dd>
     
 
@@ -4391,7 +4393,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line310">line 310</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line311">line 311</a>
     </li></ul></dd>
     
 
@@ -4715,7 +4717,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line170">line 170</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line171">line 171</a>
     </li></ul></dd>
     
 
@@ -5436,7 +5438,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 20:24:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 12:04:52 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

@@ -1,6 +1,6 @@
 # 現況(state)
 
-只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`.最後更新:2026-12-23(sc1499).`package.json` 版本 1.0.105;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.122、`w-playwright` ^1.0.16、`wsemi` ^1.9.123;**不依賴 `playwright`**.
+只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`.最後更新:2026-12-24.`package.json` 版本 1.0.106;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.123、`w-playwright` ^1.0.17、`wsemi` ^1.9.125;**不依賴 `playwright`**.
 
 ## 功能狀態
 
@@ -15,6 +15,7 @@
 | token 來源/自動產生/token 檔 | 完成 | SEC-09/11 | `unit-security`、`api-security` R09/R11、`api-security-g` | POSIX 0600 僅在 POSIX 驗(本機 Windows 測試略過 2 條);Windows 依資料夾 ACL(已載於 README/SECURITY) |
 | CORS 預設關、Origin 白名單、Host 檢查 | 完成 | SEC-04/05/06 | `api-security` R05/R06/R10、`api-security-g` | 非迴路綁定時 Host 不檢查(刻意,需 `allowedHosts` 才啟用);該情形下格式異常之 Host 由 Hapi 21.4.13 先行回 400 且不寫紀錄(見下列 SEC-14) |
 | Hapi 21.4.13 先行 Host 驗證之調適(格式異常 Host 仍為本套件 403 FORBIDDEN_HOST 並寫一筆操作紀錄) | 完成(2026-11-12):`gate.onPreResponse`(公開 API)＋`hostVerdict` 單一判定＋`Hapi.server({ info: { remote: true } })` | SEC-14、SEC-06、AUD-04/05 | `unit-security`(R06 五案)、`api-security`(R06 四案)、`api-audit`(A02/A03、A01/A02 三案) | 已知落差:非迴路又未設 `allowedHosts` 時 Hapi 對格式異常 Host 回 400 且不寫紀錄(只有 unit 覆蓋);`:authority` 不一致之 400 在 HTTP/1.1 listener 不可達;改用 HTTP/2 listener 須重評 |
+| 請求目標不含路徑者回 400 `VALIDATION`(Host、Origin 判定之後;不論方法與有無 token),並寫一筆操作紀錄(`denied` 為 `VALIDATION`、`path` 為空字串) | 完成(晚於 1.0.106);README〈Breaking changes(1.0.105 之後的版本起)〉已載 | SEC-15、AUD-04 | `unit-security` R15、`api-security-g` R15/A03 | — |
 | `/chrome/evaluate` 預設關 | 完成(403 `EVALUATE_DISABLED`) | SEC-07 | `api-security` R07、`api-security-g` | — |
 | 非迴路綁定須 token 才啟動 | 完成 | SEC-08 | `unit-security`、`api-security` R08、`api-security-g` | 「非迴路 + token 實際綁定」不在測試實跑(Windows 防火牆對話框風險),僅 unit 覆蓋 |
 | 操作紀錄(預設開):每次控制動作與被拒絕請求各一行 JSONL,參數摘要不含機敏內容 | 完成(screenctl-run02) | AUD-01~05、AUD-07 | `unit-audit`、`api-audit`、`api-security-g` | 紀錄檔 0600/目錄 0700 僅在 POSIX 驗(本機 Windows 略過);輪替失敗時丟棄新紀錄(維持有界);非防竄改;來源 IP 為 socket 位址(不信 `X-Forwarded-For`) |
@@ -35,6 +36,10 @@
 
 ## 最近一次驗證
 
+- 2026-12-24(請求目標不含路徑者回 400;`dist/`、`docs/` 未重建):
+  - 只跑受影響之測試檔(`--no-parallel`,逐檔):`unit-security` 50 passing / 1 pending、`api-security-g` 18 passing、`api-security` 58 passing / 1 pending、`unit-audit` 68 passing / 1 pending、`api-audit` 37 passing / 1 pending、`bootRoutes` 2 passing,皆 0 failing;pending 為 POSIX 專屬 4 案.發布前全套通過.
+  - 新增 6 案(`unit-security` 3、`api-security-g` 3).改前 `src/security.mjs` 配新測試:4 案紅(`api-security-g` 3 案全紅);變異 10 項(拿掉判定、改變先後、只認空字串、改狀態碼、不記拒絕原因、限縮於某設定或方法、擴大到非空路徑等)皆有案轉紅.
+  - 改前改後以同一批請求比對(22 種請求目標 × 5 方法):只有請求目標不含路徑者改變,其餘狀態碼與本體相同.
 - 2026-12-23(sc1499,Linux 後端以失敗種類鍵分類、user data 夾無效即拒啟;`dist/`、`docs/` 未重建):
   - 全套 `npm test`(平行,掛 PW-06 守門)一次 **653 passing / 8 pending / 0 failing**,淨增 151 案;pending 為 `momo.e2e` 4 案＋POSIX 專屬 4 案.守門:攔下 0、瀏覽器只有受管 headless shell 1 次、非本機連線 0.
   - 修前紅:現行測試配改前 `src/` 142 紅(SC-n1 14、`resolveUserData` 110、HTTP 與啟動 8、`ChromeManager` 9、回應不含路徑 1);`api-bkLinux` 修前修後皆綠.

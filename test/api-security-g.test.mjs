@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { rawRequest } from './tools/rawHttp.mjs'
+import { rawRequest, rawSocket } from './tools/rawHttp.mjs'
 import { waitFileLines } from './tools/fileWait.mjs'
 import { guard } from './tools/respTap.mjs'
 
@@ -305,6 +305,58 @@ describe('api-security-g：node g.mjs', function() {
         assert.match(h.stderr(), /refusing to start/)
         await assertPortFree(port)
     })
+
+    // 請求目標不含路徑者（規則 SEC-15）：以原始 TCP 送出，node:http 用戶端不會產生這種請求列；伺服器一律以子行程起
+    const NO_PATH_CASES = [
+        { name: 'g17', port: 8765, label: '有設定 token、無白名單', tok: 'g17-token-0123456789abcdef-XX', host: '127.0.0.1' },
+        { name: 'g18', port: 8766, label: '未設定 token（自動產生）、無白名單', tok: '', host: '127.0.0.1' },
+        { name: 'g19', port: 8767, label: '有設定 token、有 Origin 與 Host 白名單', tok: 'g19-token-0123456789abcdef-XX', host: 'proxy.lan', origin: 'https://a.example', args: ['--allow-origin', 'https://a.example', '--allow-host', 'proxy.lan'] },
+    ]
+    for (const c of NO_PATH_CASES) {
+        it(`R15/A03 請求目標不含路徑 → 400 VALIDATION（各方法、有無帶 token 皆同），每次其後之正常請求照常受理，拒絕與正常請求各記一筆（${c.label}）`, async () => {
+            const { port } = c
+            const fTok = path.join(fdTmp, `${c.name}.token`)
+            const h = runG({ name: c.name, args: c.args || [], env: { PORT: String(port), ...(c.tok ? { SCREENCTL_TOKEN: c.tok } : { SCREENCTL_TOKEN_FILE: fTok }) } })
+            await waitUp(port, h)
+            const tok = c.tok || fs.readFileSync(fTok, 'utf8').trim()
+            const authorization = `Bearer ${tok}`
+            const expected = []
+            for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'OPTIONS']) {
+                for (const target of ['x://h.test', 'x://h.test?a=1']) {
+                    for (const withToken of [false, true]) {
+                        const where = `${method} ${target} token=${withToken}`
+                        const text = [
+                            `${method} ${target} HTTP/1.1`,
+                            `Host: ${c.host}:${port}`,
+                            ...(c.origin ? [`Origin: ${c.origin}`] : []),
+                            ...(withToken ? [`Authorization: ${authorization}`] : []),
+                            ...(method === 'POST' || method === 'PUT' ? ['Content-Length: 0'] : []),
+                            'Connection: close',
+                            '',
+                            '',
+                        ].join('\r\n')
+                        const r = await rawSocket({ port, text })
+                        assert.equal(r.status, 400, where)
+                        // HEAD 之回應沒有本體；其餘為本套件格式、固定訊息（不回顯請求目標）
+                        assert.deepEqual(r.json, method === 'HEAD' ? null : { ok: false, error: 'invalid request target: must include a path', code: 'VALIDATION', retry: 'never' }, where)
+                        const ok = await rawRequest({ port, path: '/chrome', headers: { authorization } })
+                        assert.equal(ok.status, 200, `${where} 之後的正常請求`)
+                        assert.equal(ok.json.state, 'closed')
+                        expected.push([method, '', 400, false, 'VALIDATION', 'VALIDATION', '127.0.0.1', undefined])
+                        expected.push(['GET', '/chrome', 200, true, undefined, undefined, '127.0.0.1', {}])
+                    }
+                }
+            }
+            // 操作紀錄：被拒絕者照閘門之慣例各記一筆（denied 為回應之 code），不含請求目標與 token
+            const f = path.join(fdTmp, `${c.name}.audit.jsonl`)
+            await waitFileLines(f, expected.length)
+            const all = fs.readFileSync(f, 'utf8')
+            const lines = all.split('\n').filter(Boolean).map((x) => JSON.parse(x))
+            assert.deepEqual(lines.map((x) => [x.method, x.path, x.status, x.ok, x.code, x.denied, x.ip, x.params]), expected)
+            assert.ok(!all.includes('h.test') && !all.includes(tok))
+            await stop(h)
+        })
+    }
 
     it('旗標錯誤 → 退出碼 2 並印出用法；--help → 退出碼 0', async () => {
         const bad = runG({ name: 'g7', args: ['--bogus'] })

@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import trim from 'wsemi/src/trim.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import chkValue from 'wsemi/src/chkValue.mjs'
 import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
@@ -456,6 +457,7 @@ export function checkBearer(authorization, expectedDigest) {
  * onRequest（先於路由比對，涵蓋所有請求含 404 與 CORS 預檢）：
  *   - Host 標頭須在白名單（綁迴路時為本機名稱）→ 擋 DNS rebinding
  *   - 帶 Origin 之請求須在 allowedOrigins（預設空＝一律拒絕）→ 擋跨站
+ *   - 請求目標不含路徑者（request.path 為空字串）→ 400 VALIDATION，不論有無 token；只看路徑是否為空，其餘請求不受影響
  * onPreAuth（路由比對後，先於 payload 解析與 Joi 驗證）：
  *   - options.app.public === true 之路由（目前僅 GET /health）免 token
  *   - 其餘一律須 Bearer token（預設拒絕，不特別放行任何 method）
@@ -505,6 +507,10 @@ export function createGate(cfg) {
         const origin = request.headers.origin
         if (origin !== undefined && !origins.has(String(origin))) {
             return deny(request, h, 403, 'FORBIDDEN_ORIGIN', 'forbidden: cross-origin requests are not allowed')
+        }
+        // 請求目標不含路徑者回 400，不進路由比對；排在 Host、Origin 判定之後，這兩項之拒絕原因不因此改變
+        if (!isestr(request.path)) {
+            return deny(request, h, 400, 'VALIDATION', 'invalid request target: must include a path')
         }
         return h.continue
     }

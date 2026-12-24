@@ -36,9 +36,10 @@ const SYSTEM_APP = { feature: 'system' }
  * - 除 `GET /health` 外所有端點須 `Authorization: Bearer <token>`（定時比較）。token 未給時啟動自動產生並寫入 token 檔
  * - 預設不開 CORS；Host 標頭須為本機名稱（擋 DNS rebinding）；帶 Origin 之請求預設一律拒絕，可由 `allowedOrigins` 放行白名單
  * - `/chrome/evaluate` 預設關閉（403），須 `enableEvaluate` 顯式開啟
+ * - 請求目標不含路徑者（通過 Host／Origin 檢查後）回 400，`code` 為 `VALIDATION`，不論有無 token
  * 新增之安全選項優先序皆為：選項 > 環境變數 > 預設（`port`、`fdUserData` 維持既有之環境變數優先）
  *
- * 操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被閘門拒絕之請求（401／403）各記一行 JSON 到紀錄檔。
+ * 操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被閘門拒絕之請求（400／401／403）各記一行 JSON 到紀錄檔。
  * 內容：時間（ISO）、方法、路徑、來源 IP、狀態碼、耗時、結果（ok／code）、不含機敏內容之參數摘要（座標、鍵名可記；/keyboard/type 與 /chrome/keyboard/type 只記文字長度；
  * /chrome/evaluate 只記 script 長度與 SHA-256；網址去除查詢字串；單一可印字元之按鍵不記字面）；拒絕事件記拒絕原因（denied）。**token、請求本體一律不記**。
  * 紀錄檔超過上限即輪替；寫檔失敗不影響請求（console 警告一次）。可關閉系統級端點（`enableSystem: false`）供只需操控 Chrome 之情境。

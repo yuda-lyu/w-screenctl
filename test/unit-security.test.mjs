@@ -425,6 +425,7 @@ describe('unit-security', function() {
         const req = (o = {}) => ({
             headers: o.headers || {},
             method: o.method || 'get',
+            path: Object.hasOwn(o, 'path') ? o.path : '/chrome', // Hapi 之 request 必有 path
             route: { settings: { app: o.app || {} } },
             raw: o.rawHeaders ? { req: { rawHeaders: o.rawHeaders } } : undefined,
             app: { ...(o.reqApp || {}) },
@@ -551,6 +552,52 @@ describe('unit-security', function() {
                 assert.equal(r.status, 403, origin)
                 assert.equal(r.body.code, 'FORBIDDEN_ORIGIN')
             }
+        })
+
+        // 規則 SEC-15 之各種設定：Host 檢查啟用（迴路預設、迴路加白名單、非迴路加白名單）與不啟用（非迴路）、Origin 白名單有無；標頭皆為該設定下會通過者
+        const R15_SETTINGS = [
+            ['迴路預設', { token: TOK }, { host: '127.0.0.1:7000' }],
+            ['迴路＋Host 與 Origin 白名單', { token: TOK, allowedHosts: ['proxy.lan'], allowedOrigins: ['https://dev.example'] }, { host: 'proxy.lan', origin: 'https://dev.example' }],
+            ['非迴路、不檢查 Host', { token: TOK, host: '0.0.0.0' }, { host: 'anything.example' }],
+            ['非迴路＋Host 白名單', { token: TOK, host: '0.0.0.0', allowedHosts: ['screenctl.lan'] }, { host: 'screenctl.lan' }],
+        ]
+
+        it('R15 請求目標不含路徑（request.path 為空字串，或不是字串）→ 400 VALIDATION 並接管回應、記拒絕原因；各種設定 × 各方法 × 有無 token 皆同', () => {
+            for (const [label, cfg, headers] of R15_SETTINGS) {
+                const g = createGate(resolveSecurity(cfg, {}))
+                for (const method of ['get', 'head', 'post', 'put', 'options']) {
+                    for (const auth of [{}, { authorization: `Bearer ${TOK}` }]) {
+                        for (const p of ['', undefined]) {
+                            const where = `${label} ${method} token=${!!auth.authorization} path=${JSON.stringify(p)}`
+                            const q = req({ headers: { ...headers, ...auth }, method, path: p })
+                            const r = g.onRequest(q, h)
+                            assert.equal(r.status, 400, where)
+                            assert.deepEqual(r.body, { ok: false, error: 'invalid request target: must include a path', code: 'VALIDATION', retry: 'never' }, where)
+                            assert.equal(r.taken, true, where)
+                            assert.equal(q.app.denied, 'VALIDATION', where)
+                        }
+                    }
+                }
+            }
+        })
+
+        it('R15 路徑非空者一律放行（只看是否為空，不判斷路徑內容），且不記拒絕原因', () => {
+            for (const [label, cfg, headers] of R15_SETTINGS) {
+                const g = createGate(resolveSecurity(cfg, {}))
+                for (const p of ['/', '//', '/chrome', '/no/such/route', '/%20', ' ', '*']) {
+                    const q = req({ headers, path: p })
+                    assert.equal(g.onRequest(q, h), h.continue, `${label} path=${JSON.stringify(p)}`)
+                    assert.equal(q.app.denied, undefined)
+                }
+            }
+        })
+
+        it('R15 Host、Origin 之判定在前：兩者不合而路徑亦為空時，仍回原本之 403 與原因', () => {
+            const g = createGate(resolveSecurity({ token: TOK }, {}))
+            const a = g.onRequest(req({ headers: { host: 'evil.example' }, path: '' }), h)
+            assert.deepEqual([a.status, a.body.code], [403, 'FORBIDDEN_HOST'])
+            const b = g.onRequest(req({ headers: { host: '127.0.0.1:7000', origin: 'https://evil.example' }, path: '' }), h)
+            assert.deepEqual([b.status, b.body.code], [403, 'FORBIDDEN_ORIGIN'])
         })
 
         it('R06/R02 原始標頭中重複的 Host、Authorization（Node 只留第一個）→ 拒絕；Origin 重複由 Node 合併後比對失敗', () => {
