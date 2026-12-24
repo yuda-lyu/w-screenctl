@@ -105,6 +105,7 @@ describe('api-bkLinux：Linux 後端經真實 execCli 與假 xdotool', function(
             const { r, out } = await postCaptured('/keyboard/type', { text })
             const calls = fb.calls()
             assert.ok(calls.some((c) => c.args.some((a) => a.includes('timeout note') || a.includes('Xk9$pass'))), '打字內容確已送到假 xdotool（外洩才有可能發生）')
+            assert.equal(r.status, 500)
             assert.equal(r.json.ok, false)
             assert.equal(r.json.error, 'xdotool failed', '固定詞彙')
             assert.equal(r.json.code, 'UNKNOWN', '一般失敗不得被打字內容中之 timeout 字樣誤判為 TIMEOUT')
@@ -113,7 +114,7 @@ describe('api-bkLinux：Linux 後端經真實 execCli 與假 xdotool', function(
                 assert.ok(!r.text.includes(bad), `HTTP 回應不得含「${bad}」：${r.text}`)
                 assert.ok(!out.includes(bad), `console 不得含「${bad}」：${out}`)
             }
-            assert.match(out, /\[keyboard\/type\] failed: xdotool failed/, 'console 仍留下固定詞彙之失敗紀錄（可診斷）')
+            assert.match(out, /^\[w-screenctl\] request failed .*kind: 'UNKNOWN'.*route: 'POST \/keyboard\/type'/, 'console 仍留下失敗之摘要（可診斷）')
         })
     }
 
@@ -136,11 +137,12 @@ describe('api-bkLinux：Linux 後端經真實 execCli 與假 xdotool', function(
         fb.setCfg({ hang: true })
         const { r, out } = await postCaptured('/keyboard/key', { keys: 'Return' })
         assert.equal(fb.calls().length, 1, '假 xdotool 確被啟動')
+        assert.equal(r.status, 504)
         assert.equal(r.json.ok, false)
         assert.equal(r.json.error, 'xdotool timeout')
         assert.equal(r.json.code, 'TIMEOUT')
         assert.equal(r.json.retry, 'after_1s')
-        assert.match(out, /\[keyboard\/key\] failed: xdotool timeout/)
+        assert.match(out, /^\[w-screenctl\] request failed .*kind: 'TIMEOUT'.*route: 'POST \/keyboard\/key'/)
     })
 
     it('[SC-D2] xdotool 不存在（PATH 內找不到）→ 固定訊息 "xdotool unavailable"，不含 PATH 或原生錯誤文字', async () => {

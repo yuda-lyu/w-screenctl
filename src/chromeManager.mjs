@@ -5,6 +5,8 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import pmKeyMutex from 'wsemi/src/pmKeyMutex.mjs'
+import getDiag from 'wsemi/src/getDiag.mjs'
+import failInfo from './util/failInfo.mjs'
 
 
 /**
@@ -12,7 +14,7 @@ import pmKeyMutex from 'wsemi/src/pmKeyMutex.mjs'
  *
  * 設計原則：state 由 Playwright 的 context.isClosed() 衍生，不自製 state machine。
  * caller 看 snapshot 拿 'open' / 'closed' 兩態；操作 API 只在 open 狀態可用，否則拋
- * chromeState-tagged Error 給 errResponse 統一處理。
+ * chromeState-tagged Error，由 failInfo 歸為 CHROME_NOT_OPEN。
  *
  * lifecycle 操作（open / close / shutdown）走同一把鎖（wsemi pmKeyMutex，單一固定 key）序列化，避免並發 race。
  *
@@ -23,10 +25,13 @@ import pmKeyMutex from 'wsemi/src/pmKeyMutex.mjs'
  * w-playwright 於命令列恰給一個 `--disable-features`（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
  * 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
  * 啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。
+ *
+ * 會送給請求端之 `gotoError`、`lastError` 一律為 failInfo 之固定文字；原文只進伺服端紀錄（wsemi getDiag：logDetail 為 true 才輸出至主控台，給了 funLog 者交給它）。
  */
 
 const TIMEOUT_LAUNCH = 20000
 const TIMEOUT_GOTO = 15000
+const TIMEOUT_NEW_PAGE = 5000
 const TIMEOUT_CLOSE_GRACEFUL = 5000
 const TIMEOUT_CLEANUP_GRACE = 30000
 const LIFECYCLE_KEY = 'chrome-lifecycle' // pmKeyMutex 之分組識別字串：全部 lifecycle 操作共用同一個 key＝循序執行
@@ -42,7 +47,8 @@ async function waitCleanupGrace(p) {
 
 class ChromeManager {
 
-    constructor() {
+    constructor({ logDetail, funLog } = {}) {
+        this._diag = getDiag({ logDetail, funLog }, { safeKeys: ['reason'] })
         this.context = null
         this.createdAt = null
         this.lastError = null
@@ -72,16 +78,14 @@ class ChromeManager {
         return r
     }
 
-    // 業務 handler 用：取 page；非 open 拋帶標籤錯誤給 errResponse 處理
-    // caller 可能用 evaluate 關掉 default page；對齊 _launch / reuse 的 fallback 用 newPage 補回
+    // 業務 handler 用：取 page；非 open 拋帶標籤錯誤
     async withPage(fn) {
         if (!this.isOpen()) {
             const err = new Error('chrome closed')
             err.chromeState = 'closed'
             throw err
         }
-        const page = this.context.pages()[0] || await this.context.newPage()
-        return fn({ page })
+        return fn({ page: await this._getPage(this.context) })
     }
 
     async open(opts = {}) {
@@ -95,31 +99,10 @@ class ChromeManager {
 
             // 已 open 且非 replace：reuse；caller 給不同 url 自動 navigate
             if (this.isOpen() && mode !== 'replace') {
-                // caller 可能用 evaluate 關掉 default page；對齊 _launch 的 fallback
-                const page = this.context.pages()[0] || await this.context.newPage()
-                const currentUrl = page.url()
-                let gotoOk = true
-                let gotoError = null
-                if (opts.url && opts.url !== currentUrl) {
-                    try {
-                        await this._withDeadline(
-                            page.goto(opts.url, { waitUntil: 'commit', timeout: TIMEOUT_GOTO }),
-                            TIMEOUT_GOTO + 1000,
-                            'reuse-navigate',
-                        )
-                    }
-                    catch (err) {
-                        gotoOk = false
-                        gotoError = err.message
-                    }
-                }
-                return {
-                    state: 'open',
-                    url: page.url(),
-                    reused: true,
-                    gotoOk,
-                    gotoError,
-                }
+                const page = await this._getPage(this.context)
+                const isSameUrl = !opts.url || opts.url === page.url()
+                const r = await this._goto(page, isSameUrl ? '' : opts.url, 'reuse-navigate')
+                return { state: 'open', url: page.url(), reused: true, ...r }
             }
 
             // 至此確定要啟動：先驗並建立 user data 夾，無效或建不出即拋固定訊息，不動使用中之 Chrome（replace 不得先關舊的才發現夾不能用）；
@@ -232,7 +215,7 @@ class ChromeManager {
             context = await this._withDeadline(launchP, TIMEOUT_LAUNCH, 'launchPersistentContext')
         }
         catch (err) {
-            this.lastError = err.message
+            this.lastError = failInfo(err).error
             // 本層之啟動逾時（pmTimeout 之 code 為 'TIMEOUT'）才走晚到 context 之清理；
             // w-playwright 自己之啟動失敗（固定詞彙，code 為 E_LAUNCH、E_LAUNCH_TIMEOUT 等）launchP 已 reject，無 context 可關
             if (err && err.code === 'TIMEOUT') {
@@ -257,31 +240,27 @@ class ChromeManager {
         this.createdAt = new Date().toISOString()
         this.lastError = null
 
-        const page = context.pages()[0] || await context.newPage()
+        const page = await this._getPage(context)
+        const r = await this._goto(page, url, 'page.goto')
+        return { state: 'open', url: page.url(), reused: false, ...r }
+    }
 
-        let gotoOk = true
-        let gotoError = null
-        if (url) {
-            try {
-                await this._withDeadline(
-                    page.goto(url, { waitUntil: 'commit', timeout: TIMEOUT_GOTO }),
-                    TIMEOUT_GOTO + 1000,
-                    'page.goto',
-                )
-            }
-            catch (err) {
-                gotoOk = false
-                gotoError = err.message
-                console.error('[chromeManager] goto failed:', err.message)
-            }
+    // 取第一個分頁；caller 可能用 evaluate 關掉 default page，故沒有時補開一個
+    async _getPage(context) {
+        return context.pages()[0] || await this._withDeadline(context.newPage(), TIMEOUT_NEW_PAGE, 'context.newPage')
+    }
+
+    // 開啟時之導頁：失敗不算開啟失敗（Chrome 已開啟），結果由 gotoOk、gotoError 告知；沒有網址則不導頁
+    async _goto(page, url, label) {
+        if (!url) return { gotoOk: true, gotoError: null }
+        try {
+            await this._withDeadline(page.goto(url, { waitUntil: 'commit', timeout: TIMEOUT_GOTO }), TIMEOUT_GOTO + 1000, label)
+            return { gotoOk: true, gotoError: null }
         }
-
-        return {
-            state: 'open',
-            url: page.url(),
-            reused: false,
-            gotoOk,
-            gotoError,
+        catch (err) {
+            const { error } = failInfo(err)
+            this._diag('[w-screenctl] goto failed', { reason: error }, () => err, 'error')
+            return { gotoOk: false, gotoError: error }
         }
     }
 
@@ -294,8 +273,9 @@ class ChromeManager {
             this.lastError = null
         }
         catch (err) {
-            console.error('[chromeManager] context.close failed; chromium may leak:', err.message)
-            this.lastError = `close_failed: ${err.message}`
+            const { error } = failInfo(err)
+            this._diag('[w-screenctl] context.close failed; chromium may leak', { reason: error }, () => err, 'error')
+            this.lastError = `close_failed: ${error}`
             // race 輸了等底層真關完（或 30s grace），避免生命週期鎖釋放後撞 SingletonLock
             await waitCleanupGrace(closeP)
         }

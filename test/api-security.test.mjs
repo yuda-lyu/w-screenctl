@@ -82,7 +82,7 @@ describe('api-security：預設安全', function() {
         })
 
         it('R05 預設之 Hapi 路由設定 cors=false（不依賴請求是否帶 Origin）', () => {
-            assert.equal(server.settings.routes.cors, false)
+            for (const r of server.table()) assert.equal(r.settings.cors, false, `${r.method} ${r.path}`)
         })
 
         it('R02 無 token → 401（GET /chrome）', async () => {
@@ -143,7 +143,7 @@ describe('api-security：預設安全', function() {
         })
 
         it('R03 未註冊之路徑：不執行任何 handler（無論有無 token 皆 404），但 Host／Origin 檢查仍適用', async () => {
-            // Hapi 之 notFound／預檢為內建特殊路由，不跑路由層 onPreAuth；此處只鎖定「不會被當成已註冊路由放行」
+            // 只鎖定「不會被當成已註冊路由放行」
             const r0 = await rawRequest({ port: P_DEFAULT, path: '/no/such/route' })
             assert.equal(r0.status, 404)
             const r1 = await rawRequest({ port: P_DEFAULT, path: '/no/such/route', headers: auth() })
@@ -217,9 +217,9 @@ describe('api-security：預設安全', function() {
             }
         })
 
-        // Hapi 21.4.13 起，格式不合 RFC 9112 3.2 之 Host 由 Hapi 於所有 onRequest 擴充之前即回 400（本套件之 onRequest 執行不到）；
-        // 契約（spec：SEC-06「格式異常→403」）不變：仍須為本套件之 403 FORBIDDEN_HOST（本套件格式之本體）。
-        // 下列各項皆經實測會被 Hapi 21.4.13 先行擋下（tmp 探針：onRequest 擴充未被呼叫、Boom 400「Invalid host header」）
+        // Hapi 21.4.13 起，格式不合 RFC 9112 3.2 之 Host 由 Hapi 於所有 onRequest 擴充之前即回 400；
+        // 契約（spec：SEC-06「格式異常→403」）不變：關卡須改為 403 FORBIDDEN_HOST（本套件格式之本體）。
+        // 下列各項皆經實測會被 Hapi 21.4.13 先行擋下（onRequest 擴充未被呼叫、Boom 400「Invalid host header」）
         const HAPI_REJECTED_HOSTS = [
             `127.0.0.1:${P_DEFAULT}@evil.example`, // userinfo 在後
             `user@127.0.0.1:${P_DEFAULT}`, // userinfo 在前
@@ -241,12 +241,12 @@ describe('api-security：預設安全', function() {
             'évil.example', // 非 ASCII（Latin-1 位元組）
         ]
 
-        it('R06 Hapi 先行擋下之各類格式不合 Host → 仍為本套件之 403 FORBIDDEN_HOST（本套件格式之本體；有無 token 皆同；GET／POST／OPTIONS 皆同）', async () => {
+        it('R06 Hapi 先行擋下之各類格式不合 Host → 仍為 403 FORBIDDEN_HOST（本套件格式之本體；有無 token 皆同；GET／POST／OPTIONS 皆同）', async () => {
             for (const host of HAPI_REJECTED_HOSTS) {
                 for (const [label, headers] of [['有 token', auth()], ['無 token', {}], ['錯 token', auth('wrong-token-0123456789abcdef-XY')]]) {
                     const r = await rawRequest({ port: P_DEFAULT, path: '/chrome', headers: { ...headers, host } })
                     assert.equal(r.status, 403, `${label} Host=${JSON.stringify(host)}`)
-                    assert.deepEqual(r.json, { ok: false, error: 'forbidden: Host header is not allowed', code: 'FORBIDDEN_HOST', retry: 'never' }, `本體須為本套件格式（非 Hapi 之 statusCode／message）：${JSON.stringify(host)}`)
+                    assert.deepEqual(r.json, { ok: false, error: 'forbidden host', code: 'FORBIDDEN_HOST', retry: 'never' }, `本體須為本套件格式（非 Hapi 之 statusCode／message）：${JSON.stringify(host)}`)
                     assert.ok(!r.text.includes(TOKEN), '回應本體不得回顯 token')
                 }
                 const post = await rawRequest({ port: P_DEFAULT, method: 'POST', path: '/chrome/navigate', body: { url: 'about:blank' }, headers: { ...auth(), host } })
@@ -268,7 +268,7 @@ describe('api-security：預設安全', function() {
             }
         })
 
-        it('R06 Hapi 放行而本套件擋下之 Host（空值、空 port、括號內非 IPv6 字元、%、逗號、白名單外名稱）→ 403 FORBIDDEN_HOST（走 onRequest，行為與 Hapi 升版前相同）', async () => {
+        it('R06 Hapi 放行而關卡擋下之 Host（空值、空 port、括號內非 IPv6 字元、%、逗號、白名單外名稱）→ 403 FORBIDDEN_HOST（走 onRequest，行為與 Hapi 升版前相同）', async () => {
             for (const host of [`127.0.0.1:`, '[zz]:80', 'a%41', 'a,b', 'evil.example', `evil.example:${P_DEFAULT}`, '[::2]:80', `127.0.0.1:${P_DEFAULT}\u00a0`]) {
                 const r = await rawRequest({ port: P_DEFAULT, path: '/chrome', headers: { ...auth(), host } })
                 assert.equal(r.status, 403, `Host=${JSON.stringify(host)}`)
@@ -281,7 +281,7 @@ describe('api-security：預設安全', function() {
         })
 
         it('R06 契約全表：結構化 + 固定種子隨機之 Host 樣本，結果只有兩種——本機名稱（含 0~5 位數 port）→ 200，其餘一律 403 FORBIDDEN_HOST（不論 Hapi 是否先行擋下；絕無 400）', async () => {
-            // 預期值由本測試自己的獨立規則算出（不呼叫 parseHostHeader）：SP／HTAB 外圍空白由 Node 剝除後，須完全符合 本機名稱[:1~5 位數 port]
+            // 預期值由本測試自己的獨立規則算出（不呼叫關卡之判定）：SP／HTAB 外圍空白由 Node 剝除後，須完全符合 本機名稱[:1~5 位數 port]
             const expect200 = (h) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i.test(h.replace(/^[ \t]+|[ \t]+$/g, ''))
             const names = ['localhost', 'LocalHost', '127.0.0.1', '127.0.0.2', 'a_b', 'a-b.c', '0', 'a.', '-a', 'a%41', 'a,b', 'a~b', 'a!b', 'a$b', 'a\'b', 'a(b)', 'a*b', 'a+b', 'a;b', 'a=b', 'a&b', 'a b', 'a@b', 'a/b', 'evil.example']
             const ports = ['', ':', ':0', ':80', ':65535', ':99999', ':123456', ':a', ':1:2']
@@ -338,7 +338,7 @@ describe('api-security：預設安全', function() {
 
         it('R07 其餘 /chrome/* 端點不受 evaluate 開關影響（GET /chrome、POST /chrome/navigate 可達 handler）', async () => {
             const r = await rawRequest({ port: P_DEFAULT, method: 'POST', path: '/chrome/navigate', body: { url: 'about:blank' }, headers: auth() })
-            assert.equal(r.status, 200)
+            assert.equal(r.status, 503)
             assert.equal(r.json.code, 'CHROME_NOT_OPEN') // chrome 未開：到達 handler 才會有此碼
         })
 
@@ -360,7 +360,7 @@ describe('api-security：預設安全', function() {
 
         it('R07 開啟後 /chrome/evaluate 到達 handler（chrome 未開 → CHROME_NOT_OPEN，非 403）', async () => {
             const r = await rawRequest({ port: P_EVAL, method: 'POST', path: '/chrome/evaluate', body: { script: '1+1' }, headers: auth() })
-            assert.equal(r.status, 200)
+            assert.equal(r.status, 503)
             assert.equal(r.json.ok, false)
             assert.equal(r.json.code, 'CHROME_NOT_OPEN')
         })
@@ -383,8 +383,11 @@ describe('api-security：預設安全', function() {
         before(async () => {
             const s = await start({ port: P_ORIGIN, token: TOKEN, allowedOrigins: [OK] })
             // 白名單啟用時 CORS 只列該 Origin，不是 true／*
-            assert.deepEqual(s.settings.routes.cors.origin, [OK])
-            assert.equal(s.settings.routes.cors.credentials, false)
+            for (const r of s.table()) {
+                assert.deepEqual(r.settings.cors.origin, [OK], `${r.method} ${r.path}`)
+                assert.equal(r.settings.cors.credentials, false)
+                assert.equal(r.settings.cors.maxAge, 600)
+            }
         })
 
         it('R10 白名單 Origin 之預檢 → 放行且回該 Origin（不回 *），預檢不需 token', async () => {
@@ -457,6 +460,29 @@ describe('api-security：預設安全', function() {
             assert.equal(r3.status, 401)
         })
 
+        it('R02 Authorization 之其他寫法：方案名大寫、前後與中間多餘之空白與 Tab → 200；空值、權杖多字或少字、其他方案、前綴 NBSP → 401', async () => {
+            const send = (v) => rawSocket({ port: P_EXTRA, text: `GET /chrome HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: ${v}\r\nConnection: close\r\n\r\n` })
+            for (const v of [`BEARER   ${TOKEN}  `, `\tBearer \t${TOKEN} \t`]) assert.equal((await send(v)).status, 200, JSON.stringify(v))
+            for (const v of ['', `Bearer x${TOKEN}`, `Bearer ${TOKEN.slice(1)}`, `Token ${TOKEN}`, `\u00a0Bearer ${TOKEN}`]) {
+                const r = await send(v)
+                assert.deepEqual([r.status, r.json], [401, { ok: false, error: 'unauthorized', code: 'UNAUTHORIZED', retry: 'never' }], JSON.stringify(v))
+            }
+        })
+
+        it('R06 大小寫不同名之重複 Host 標頭 → 403；/health 帶重複之 Authorization → 200（公開路由不看權杖）', async () => {
+            const send = (p, lines) => rawSocket({ port: P_EXTRA, text: [`GET ${p} HTTP/1.1`, ...lines, 'Connection: close', '', ''].join('\r\n') })
+            const r = await send('/chrome', ['HOST: 127.0.0.1', 'host: 127.0.0.1', `Authorization: Bearer ${TOKEN}`])
+            assert.deepEqual([r.status, r.json.code], [403, 'FORBIDDEN_HOST'])
+            assert.equal((await send('/health', ['Host: 127.0.0.1', 'Authorization: Bearer x', 'Authorization: Bearer y'])).status, 200)
+        })
+
+        it('R06 本機名稱之各種寫法皆通過 Host 檢查而走到本體解析：破損 JSON → 400 BAD_REQUEST', async () => {
+            for (const host of ['LOCALHOST', 'localhost:1', '[::1]', `[::1]:${P_EXTRA}`]) {
+                const r = await rawRequest({ port: P_EXTRA, method: 'POST', path: '/chrome/navigate', body: '{bad', headers: { ...auth(), host } })
+                assert.deepEqual([r.status, r.json], [400, { ok: false, error: 'bad request', code: 'BAD_REQUEST', retry: 'never' }], host)
+            }
+        })
+
         it('R05 重複的 Origin 標頭（合併為逗號字串）→ 403', async () => {
             const text = `GET /chrome HTTP/1.1\r\nHost: 127.0.0.1:${P_EXTRA}\r\nAuthorization: Bearer ${TOKEN}\r\nOrigin: https://dev.example\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n`
             assert.equal((await rawSocket({ port: P_EXTRA, text })).status, 403)
@@ -481,10 +507,14 @@ describe('api-security：預設安全', function() {
             assert.equal(r.status, 403)
         })
 
-        it('R05/R03 白名單 Origin 之預檢打到未註冊路徑 → 不得成為成功之業務回應（不回 CORS 放行，亦不執行 handler）', async () => {
-            const r = await rawRequest({ port: P_EXTRA, method: 'OPTIONS', path: '/no/such/route', headers: { 'origin': origins[0], 'access-control-request-method': 'POST' } })
-            assert.notEqual(r.status, 200)
-            assert.equal(r.headers['access-control-allow-origin'], undefined)
+        // 404 帶有該來源自己之 access-control-allow-origin（同 GET 之 404，使允許之來源讀得到失敗內容），不含放行方法與標頭者；未列之來源仍為 403 且沒有任何標頭
+        it('R05/R03 白名單 Origin 之預檢打到未註冊路徑 → 404，不得成為成功之業務回應（不放行方法與標頭，亦不執行 handler）', async () => {
+            const preflight = (origin) => rawRequest({ port: P_EXTRA, method: 'OPTIONS', path: '/no/such/route', headers: { origin, 'access-control-request-method': 'POST' } })
+            const cors = (r) => Object.fromEntries(Object.entries(r.headers).filter(([k]) => k.startsWith('access-control-')))
+            const r = await preflight(origins[0])
+            assert.deepEqual([r.status, r.json.code, cors(r)], [404, 'NOT_FOUND', { 'access-control-allow-origin': origins[0] }])
+            const bad = await preflight('https://evil.example')
+            assert.deepEqual([bad.status, bad.json.code, cors(bad)], [403, 'FORBIDDEN_ORIGIN', {}])
         })
 
         it('R03/R07 方法不符之已註冊路徑（GET /chrome/evaluate）→ 無 token 一律 401 或 404，不洩漏、不執行 handler', async () => {
@@ -570,6 +600,8 @@ describe('api-security：預設安全', function() {
             assert.deepEqual((await post('/keyboard/type', { text: '你好 hi' })).json, { ok: true })
             const shot = (await post('/screenshot', { region: { x: 1, y: 2, width: 3, height: 4 } })).json
             assert.deepEqual(shot, { ok: true, image: 'QUFB', format: 'png' })
+            assert.equal(typeof calls[5][2].isLate, 'function') // 時限到期之旗標，見 api-lanes
+            calls[5].length = 2
             assert.deepEqual(calls, [
                 ['mouseClick', 10, 20, 1],
                 ['mouseDblClick', 1, 2],
@@ -729,6 +761,24 @@ describe('api-security：預設安全', function() {
             }
             finally {
                 delete process.env.SCREENCTL_HOST
+            }
+        })
+
+        it('R11 tokenFile、auditLogFile 給了而無效 → 拒絕啟動；不建立任何檔案、不佔用 port', async () => {
+            await stopAll()
+            const home = path.join(fdTmp, 'home-invalid')
+            H.useFakeHome(home)
+            try {
+                for (const name of ['tokenFile', 'auditLogFile']) {
+                    for (const [v, must] of [[5, 'be a non-empty string'], ['', 'be a non-empty string'], ['   ', 'be a non-blank string'], ['a\0b', 'not contain a NUL character']]) {
+                        await assert.rejects(start({ port: P_REFUSE, [name]: v }), { code: 'SCREENCTL_CONFIG', message: `refusing to start: invalid ${name}: must ${must}` })
+                    }
+                }
+                assert.ok(!fs.existsSync(home))
+                await assert.rejects(rawRequest({ port: P_REFUSE, path: '/health' }), { code: 'ECONNREFUSED' })
+            }
+            finally {
+                H.useFakeHome(path.join(fdTmp, 'home-base'))
             }
         })
 

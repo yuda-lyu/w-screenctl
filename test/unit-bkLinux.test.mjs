@@ -229,6 +229,21 @@ describe('bkLinux（以 execCli 替身）', () => {
             assert.equal(err.message, 'xdotool failed')
             assert.equal(calls.length, 2, '第 2 次失敗即停止')
         })
+
+        it('[LIMIT-01] 多段 type 於第一段執行期間到期（isLate 轉為 true）→ 不起其後各段；未到期或未給 isLate 者全部送出', async () => {
+            for (const [lateAfter, nCall] of [[1, 1], [2, 2], [Infinity, 3]]) {
+                let n = 0
+                const { b, calls } = make(() => {
+                    n += 1
+                    return OK
+                })
+                await b.keyboardType('a中b', { isLate: () => n >= lateAfter })
+                assert.equal(calls.length, nCall, `第 ${lateAfter} 段後到期`)
+            }
+            const { b, calls } = make()
+            await b.keyboardType('a中b')
+            assert.equal(calls.length, 3)
+        })
     })
 
 

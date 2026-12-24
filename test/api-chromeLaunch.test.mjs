@@ -135,16 +135,18 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
         const f = path.join(TMP, 'udd-file')
         fs.writeFileSync(f, 'x')
         const { r, out } = await h.captureConsole(() => api('POST', '/chrome/open', { userData: f }))
+        assert.equal(r.status, 500)
         assert.deepEqual(r.json, { ok: false, error: 'cannot create user data folder', code: 'UNKNOWN', retry: 'never' })
-        assert.match(out, /\[chrome\/open\] failed: cannot create user data folder/)
+        assert.match(out, /^\[w-screenctl\] request failed .*kind: 'UNKNOWN'.*route: 'POST \/chrome\/open'/)
         assert.ok(!r.text.includes('udd-file') && !out.includes('udd-file'), `不得含路徑：${r.text}\n${out}`)
         assert.equal(fake.calls.persistent.length, 0)
     })
 
-    // 啟動失敗之 HTTP 回應（spec：error 為 w-playwright 之固定詞彙、不含 Playwright 原訊息；code／retry 依 errClassify）
+    // 啟動失敗之 HTTP 回應（spec：error 為 w-playwright 之固定詞彙、不含 Playwright 原訊息；狀態碼、code、retry 依 failInfo）
     const FAILS = [
         {
             name: '一般失敗',
+            status: 500,
             make: () => new Error('browserType.launchPersistentContext: secret-detail C:/somewhere/chrome.exe'),
             want: { ok: false, error: 'browser launch failed', code: 'UNKNOWN', retry: 'never' },
         },
@@ -155,11 +157,13 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
                 e.name = 'TimeoutError'
                 return e
             },
+            status: 504,
             want: { ok: false, error: 'browser launch timed out', code: 'TIMEOUT', retry: 'after_1s' },
         },
         {
             name: '瀏覽器啟動即結束（Playwright「Target page, context or browser has been closed」；遷移前分類為 CHROME_NOT_OPEN／after_recovery，行為變更）',
             make: () => new Error('browserType.launchPersistentContext: Target page, context or browser has been closed'),
+            status: 500,
             want: { ok: false, error: 'browser launch failed', code: 'UNKNOWN', retry: 'never' },
         },
     ]
@@ -170,6 +174,7 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
             })
             const r = await api('POST', '/chrome/open', {})
             assert.equal(fake.calls.persistent.length, 1)
+            assert.equal(r.status, c.status)
             assert.deepEqual(r.json, c.want)
             const g = await api('GET', '/chrome')
             assert.deepEqual(g.json, { state: 'closed', lastError: c.want.error })
@@ -183,6 +188,7 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
         process.env.PWDEBUG = '1'
         try {
             const r = await api('POST', '/chrome/open', {})
+            assert.equal(r.status, 500)
             assert.deepEqual(r.json, { ok: false, error: 'unsupported environment: PWDEBUG', code: 'UNKNOWN', retry: 'never' })
             assert.equal(fake.calls.persistent.length, 0)
         }
@@ -194,13 +200,20 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
 
     it('PW-04 真路徑：替身以 next() 交回 w-playwright 真啟動 headless shell 一次 → 開、頁面截圖（PNG）、關', async function() {
         const seen = []
+        let launchErr = null // 未安裝之原因不對外（回覆為固定文字），故在替身內接住 w-playwright 所拋之錯誤判斷
         fake = installFake(async (dir, o, next) => {
             seen.push(o)
             // 只改 channel 與 headless：受管之 headless shell（不觸發 LogonUser；非真 Chrome）
-            return next({ ...o, channel: undefined, headless: true })
+            try {
+                return await next({ ...o, channel: undefined, headless: true })
+            }
+            catch (err) {
+                launchErr = err
+                throw err
+            }
         })
         const r = await api('POST', '/chrome/open', {})
-        if (r.json.ok === false && /managed browser \(headless-shell\) is not installed/.test(String(r.json.error))) {
+        if (launchErr && launchErr.code === 'E_BROWSER_MISSING') {
             this.skip() // 本機未安裝 w-playwright 所用之 headless shell（wpw.ensureChromium() 可安裝）；略過不算通過
         }
         assert.equal(r.json.ok, true, `open failed: ${r.json.error}`)

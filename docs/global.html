@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -137,20 +137,21 @@
     <dd class="tag-description"><ul class="dummy"><li><p>Chrome 生命週期管理器</p>
 <p>設計原則：state 由 Playwright 的 context.isClosed() 衍生，不自製 state machine。
 caller 看 snapshot 拿 'open' / 'closed' 兩態；操作 API 只在 open 狀態可用，否則拋
-chromeState-tagged Error 給 errResponse 統一處理。</p>
+chromeState-tagged Error，由 failInfo 歸為 CHROME_NOT_OPEN。</p>
 <p>lifecycle 操作（open / close / shutdown）走同一把鎖（wsemi pmKeyMutex，單一固定 key）序列化，避免並發 race。</p>
 <p>逾時一律經 wsemi pmTimeout：逾時之 Error 訊息為 <code>&lt;label&gt; timeout[&lt;N&gt;ms]</code>、帶 code 為 'TIMEOUT'（呼叫端以 code 判定，不比對訊息文字）；
 被包之 promise 先完成即清除計時器（不留空等之計時器）。</p>
 <p>啟動一律經自有套件 w-playwright（<code>wpw.launchChromiumPersistent</code>），本套件不直接依賴 playwright／playwright-core：
 w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
-啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。</p></li></ul></dd>
+啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。</p>
+<p>會送給請求端之 <code>gotoError</code>、<code>lastError</code> 一律為 failInfo 之固定文字；原文只進伺服端紀錄（wsemi getDiag：logDetail 為 true 才輸出至主控台，給了 funLog 者交給它）。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="chromeManager.mjs.html">chromeManager.mjs</a>, <a href="chromeManager.mjs.html#line28">line 28</a>
+        <a href="chromeManager.mjs.html">chromeManager.mjs</a>, <a href="chromeManager.mjs.html#line32">line 32</a>
     </li></ul></dd>
     
 
@@ -193,7 +194,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     <p>Chrome 生命週期管理器</p>
 <p>設計原則：state 由 Playwright 的 context.isClosed() 衍生，不自製 state machine。
 caller 看 snapshot 拿 'open' / 'closed' 兩態；操作 API 只在 open 狀態可用，否則拋
-chromeState-tagged Error 給 errResponse 統一處理。</p>
+chromeState-tagged Error，由 failInfo 歸為 CHROME_NOT_OPEN。</p>
 <p>lifecycle 操作（open / close / shutdown）走同一把鎖（wsemi pmKeyMutex，單一固定 key）序列化，避免並發 race。</p>
 <p>逾時一律經 wsemi pmTimeout：逾時之 Error 訊息為 <code>&lt;label&gt; timeout[&lt;N&gt;ms]</code>、帶 code 為 'TIMEOUT'（呼叫端以 code 判定，不比對訊息文字）；
 被包之 promise 先完成即清除計時器（不留空等之計時器）。</p>
@@ -201,6 +202,7 @@ chromeState-tagged Error 給 errResponse 統一處理。</p>
 w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
 啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。</p>
+<p>會送給請求端之 <code>gotoError</code>、<code>lastError</code> 一律為 failInfo 之固定文字；原文只進伺服端紀錄（wsemi getDiag：logDetail 為 true 才輸出至主控台，給了 funLog 者交給它）。</p>
 </div>
 
 
@@ -252,7 +254,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 </tbody>
 </table>
 <p>失敗種類只看 execCli 結果之機器可讀欄位 <code>failReason</code> 與 <code>errorCode</code>，不比對 <code>error</code> 文字，亦不看訊息或輸出文字是否含 &quot;timeout&quot;
-（打字內容含該字樣時不得被誤判為逾時；<code>errClassify</code> 亦以 <code>err.code === 'TIMEOUT'</code> 為準）。</p>
+（打字內容含該字樣時不得被誤判為逾時；<code>failInfo</code> 亦以 <code>err.code === 'TIMEOUT'</code> 為準）。</p>
 <p>逾時時間：除 <code>type</code> 外之呼叫固定 5 秒；<code>xdotool type</code> 依該段文字長度增加：<code>min(300000, 5000 + 30 × 字數)</code> 毫秒（見 <a href="global.html#typeTimeoutMs">typeTimeoutMs</a>）。</p></li></ul></dd>
     
 
@@ -330,7 +332,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 </tbody>
 </table>
 <p>失敗種類只看 execCli 結果之機器可讀欄位 <code>failReason</code> 與 <code>errorCode</code>，不比對 <code>error</code> 文字，亦不看訊息或輸出文字是否含 &quot;timeout&quot;
-（打字內容含該字樣時不得被誤判為逾時；<code>errClassify</code> 亦以 <code>err.code === 'TIMEOUT'</code> 為準）。</p>
+（打字內容含該字樣時不得被誤判為逾時；<code>failInfo</code> 亦以 <code>err.code === 'TIMEOUT'</code> 為準）。</p>
 <p>逾時時間：除 <code>type</code> 外之呼叫固定 5 秒；<code>xdotool type</code> 依該段文字長度增加：<code>min(300000, 5000 + 30 × 字數)</code> 毫秒（見 <a href="global.html#typeTimeoutMs">typeTimeoutMs</a>）。</p>
 </div>
 
@@ -570,17 +572,20 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 （Playwright 預設＋<code>AutofillAiWalletPrivatePasses</code>＋<code>Translate</code>），避免 Windows 上 Chrome 153 起每次啟動即累計一次錯誤密碼而鎖住帳號；
 環境變數 <code>PWDEBUG</code>（inspector 模式）、<code>SELENIUM_REMOTE_URL</code> 不支援（需啟動 Chrome 之 <code>/chrome/open</code> 失敗）；啟動失敗之 <code>error</code> 為 w-playwright 之固定詞彙</p>
 <p>零信任設計：caller 可任意 retry / 中斷 / agent swap，server 維持自洽狀態。所有 chrome lifecycle
-透過 ChromeManager 序列化；所有路由經由 routeFactory 統一錯誤處理；所有 payload 經 Joi 驗證。</p>
-<p>預設安全（1.0.26 之後的版本起；破壞性變更）：</p>
+透過 ChromeManager 序列化；所有操作經由 routeFactory 限制同時執行數與時限；所有 payload 經 Joi 驗證。</p>
+<p>失敗之回覆一律為 <code>{ ok: false, error, code, retry }</code> 加對應之狀態碼：欄位不合與鍵名不認得 400 <code>VALIDATION</code>、Chrome 未開啟 503 <code>CHROME_NOT_OPEN</code>、
+名額已滿或等候逾時 503 <code>BUSY</code>／<code>QUEUE_TIMEOUT</code>、停止中 503 <code>STOPPING</code>、逾時 504 <code>TIMEOUT</code>、其餘操作失敗 500 <code>UNKNOWN</code>。
+<code>error</code> 為固定文字，不帶例外原文（<code>/chrome/evaluate</code> 之腳本自己之錯誤除外）；原文見 <code>logDetail</code>、<code>funLog</code></p>
+<p>預設安全（請求之驗證由自有套件 w-serv-gate 負責，每條路由皆宣告誰能使用）：</p>
 <ul>
 <li>只綁 127.0.0.1；綁其他位址須自行提供 token，否則拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）</li>
 <li>除 <code>GET /health</code> 外所有端點須 <code>Authorization: Bearer &lt;token&gt;</code>（定時比較）。token 未給時啟動自動產生並寫入 token 檔</li>
 <li>預設不開 CORS；Host 標頭須為本機名稱（擋 DNS rebinding）；帶 Origin 之請求預設一律拒絕，可由 <code>allowedOrigins</code> 放行白名單</li>
 <li><code>/chrome/evaluate</code> 預設關閉（403），須 <code>enableEvaluate</code> 顯式開啟</li>
-<li>請求目標不含路徑者（通過 Host／Origin 檢查後）回 400，<code>code</code> 為 <code>VALIDATION</code>，不論有無 token
-新增之安全選項優先序皆為：選項 &gt; 環境變數 &gt; 預設（<code>port</code>、<code>fdUserData</code> 維持既有之環境變數優先）</li>
+<li>請求目標不含路徑或無法解析者（通過 Host／Origin 檢查後）回 400，<code>code</code> 為 <code>BAD_REQUEST</code>，不論有無 token
+安全選項優先序皆為：選項 &gt; 環境變數 &gt; 預設（<code>port</code>、<code>fdUserData</code> 維持既有之環境變數優先）</li>
 </ul>
-<p>操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被閘門拒絕之請求（400／401／403）各記一行 JSON 到紀錄檔。
+<p>操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被拒絕之請求（400／401／403）各記一行 JSON 到紀錄檔。
 內容：時間（ISO）、方法、路徑、來源 IP、狀態碼、耗時、結果（ok／code）、不含機敏內容之參數摘要（座標、鍵名可記；/keyboard/type 與 /chrome/keyboard/type 只記文字長度；
 /chrome/evaluate 只記 script 長度與 SHA-256；網址去除查詢字串；單一可印字元之按鍵不記字面）；拒絕事件記拒絕原因（denied）。<strong>token、請求本體一律不記</strong>。
 紀錄檔超過上限即輪替；寫檔失敗不影響請求（console 警告一次）。可關閉系統級端點（<code>enableSystem: false</code>）供只需操控 Chrome 之情境。</p></li></ul></dd>
@@ -589,7 +594,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line65">line 65</a>
+        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line81">line 81</a>
     </li></ul></dd>
     
 
@@ -915,7 +920,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>token 檔路徑，優先序：opt.tokenFile &gt; env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 <code>&lt;家目錄&gt;/.w-screenctl/token-&lt;port&gt;</code>（host 非預設時為 <code>token-&lt;host&gt;-&lt;port&gt;</code>；每次啟動重新產生並以暫存檔原子取代）。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL</p></td>
+            <td class="description last"><p>token 檔路徑，優先序：opt.tokenFile &gt; env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 <code>&lt;家目錄&gt;/.w-screenctl/token-&lt;port&gt;</code>（host 非預設時為 <code>token-&lt;host&gt;-&lt;port&gt;</code>；每次啟動重新產生並以暫存檔原子取代）。選項未給（undefined／null）才往下一個來源找；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）；已由 opt.token 或 SCREENCTL_TOKEN 給 token 時不使用也不檢查。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL</p></td>
         </tr>
 
     
@@ -1073,7 +1078,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>操作紀錄檔路徑，優先序：opt.auditLogFile &gt; env SCREENCTL_AUDIT_LOG_FILE &gt; <code>&lt;家目錄&gt;/.w-screenctl/audit-&lt;port&gt;.jsonl</code>（與 token 檔同目錄；host 非預設時為 <code>audit-&lt;host&gt;-&lt;port&gt;.jsonl</code>）。檔案於首次寫入才建立；POSIX 為 0600（目錄 0700）。一個紀錄檔請只給一個實例寫入</p></td>
+            <td class="description last"><p>操作紀錄檔路徑，優先序：opt.auditLogFile &gt; env SCREENCTL_AUDIT_LOG_FILE &gt; <code>&lt;家目錄&gt;/.w-screenctl/audit-&lt;port&gt;.jsonl</code>（與 token 檔同目錄；host 非預設時為 <code>audit-&lt;host&gt;-&lt;port&gt;.jsonl</code>）。選項給了而無效之處置同 tokenFile，不論 auditLog 是否關閉都檢查。檔案於首次寫入才建立；POSIX 為 0600（目錄 0700）。一個紀錄檔請只給一個實例寫入</p></td>
         </tr>
 
     
@@ -1203,6 +1208,244 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
         <tr>
             
+                <td class="name"><code>maxConcurrent</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>10</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>頁面截圖、導頁、evaluate 合計之同時執行數（1~4294967295）。頁面輸入、系統級輸入、系統截圖、Chrome 開關四類各一次只執行一個，不受此設定影響。給了而無效者改用預設（以下四項同）</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>maxQueue</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>50</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>每一類操作之等候數（0~4294967295；0 為不等候）；已滿即回 503 <code>BUSY</code></p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>queueTimeoutMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>60000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>等候開始執行之最長毫秒數（1~2147483647）；逾時回 503 <code>QUEUE_TIMEOUT</code>，該操作不執行</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logDetail</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>伺服端紀錄是否輸出例外原文。原文可能含網址、頁面文字與送出之文字（可能是密碼），只在排查問題時開啟</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>伺服端紀錄之輸出函數 <code>(label, safe, detail) =&gt; {}</code>：label 為標籤、safe 為不含原文之摘要、detail 為例外原文；給了即不寫主控台，未給則寫主控台（只輸出摘要，另見 logDetail）</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>恰為 true 時，maxConcurrent、maxQueue、queueTimeoutMs、logDetail、funLog 給了而無效者各提示一次（不含所給之值）</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
                 <td class="name"><code>backend</code></td>
             
 
@@ -1234,7 +1477,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>進階／測試用：以替身取代系統級後端（須提供 screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）；預設依平台使用 bkWin／bkLinux</p></td>
+            <td class="description last"><p>進階／測試用：以替身取代系統級後端（須提供 screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）；預設依平台使用 bkWin／bkLinux。<code>keyboardType(text, { isLate })</code> 之 <code>isLate()</code> 於時限到期後為 true，分段送出者須於每段之前檢查</p></td>
         </tr>
 
     
@@ -1348,7 +1591,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
         
 <div class="param-desc">
-    <p>Hapi server 實例</p>
+    <p>Hapi server 實例。要自加路由者須用 <code>server.app.gate.route({ …, gate: 'public' })</code> 或 <code>gate: 'login'</code>（須 token）；直接以 <code>server.route</code> 加入者一律回 403 <code>UNDECLARED</code>。<code>server.app.gate.table()</code> 列出全部路由與其宣告</p>
 </div>
 
 
@@ -1375,7 +1618,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
     
 
-    <h4 class="name" id="buildAuditEntry"><span class="type-signature"></span>buildAuditEntry<span class="signature">(request)</span><span class="type-signature"> &rarr; {Object|null}</span></h4>
+    <h4 class="name" id="buildAuditEntry"><span class="type-signature"></span>buildAuditEntry<span class="signature">(request, result)</span><span class="type-signature"> &rarr; {Object|null}</span></h4>
 
     
 
@@ -1385,15 +1628,15 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>由 Hapi request（於 response 事件時）組出一筆紀錄；不該記的請求回傳 null</p>
-<p>記：被閘門拒絕者（任何端點，含未註冊路徑與 /health）；已註冊且非公開之路由（成功、驗證失敗、handler 失敗皆記）
-不記：公開路由成功（/health）、未註冊路徑之 404、預檢成功</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>由 Hapi request（於 response 事件時）與關卡之結果組出一筆紀錄；不該記的請求回傳 null</p>
+<p>記：被關卡拒絕者（任何端點，含未註冊路徑與 /health；含請求目標不含路徑或無法解析者）；已註冊且非公開之路由（成功、驗證失敗、操作失敗皆記）
+不記：公開路由之其他結果（/health）、未註冊路徑之 404、預檢成功</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line241">line 241</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line253">line 253</a>
     </li></ul></dd>
     
 
@@ -1486,6 +1729,30 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>result</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>關卡之結果（<code>gate.resultOf(request)</code>：gate、kind、status）</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -1534,186 +1801,6 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
     
 
-    <h4 class="name" id="checkBearer"><span class="type-signature"></span>checkBearer<span class="signature">(authorization, expectedDigest)</span><span class="type-signature"> &rarr; {Boolean}</span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>檢查 Authorization 標頭之 Bearer token（定時比較）</p>
-<p>兩邊先各自雜湊成等長摘要再 timingSafeEqual，長度與內容皆不影響比較時間；
-格式不符時仍做一次比較，避免以回應時間分辨「格式錯」與「值錯」。</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line447">line 447</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-parameters">Parameters:</h5>
-    
-
-<table class="params">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>authorization</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">String</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>Authorization 標頭值</p></td>
-        </tr>
-
-    
-
-        <tr>
-            
-                <td class="name"><code>expectedDigest</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Buffer</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>正確 token 之 sha256 摘要</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<h5 class="h5-returns">Returns:</h5>
-
-        
-
-
-<dl class="param-type">
-    <dt>
-        Type
-    </dt>
-    <dd>
-        
-<span class="param-type">Boolean</span>
-
-
-
-    </dd>
-</dl>
-
-    
-
-
-
-        
-            
-
-    
-
     <h4 class="name" id="createAuditLogger"><span class="type-signature"></span>createAuditLogger<span class="signature">(cfg, deps<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
@@ -1741,7 +1828,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line315">line 315</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line317">line 317</a>
     </li></ul></dd>
     
 
@@ -2553,177 +2640,6 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
     
 
-    <h4 class="name" id="createGate"><span class="type-signature"></span>createGate<span class="signature">(cfg)</span><span class="type-signature"> &rarr; {Object}</span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>建立 Hapi 閘門</p>
-<p>onRequest（先於路由比對，涵蓋所有請求含 404 與 CORS 預檢）：</p>
-<ul>
-<li>Host 標頭須在白名單（綁迴路時為本機名稱）→ 擋 DNS rebinding</li>
-<li>帶 Origin 之請求須在 allowedOrigins（預設空＝一律拒絕）→ 擋跨站</li>
-<li>請求目標不含路徑者（request.path 為空字串）→ 400 VALIDATION，不論有無 token；只看路徑是否為空，其餘請求不受影響
-onPreAuth（路由比對後，先於 payload 解析與 Joi 驗證）：</li>
-<li>options.app.public === true 之路由（目前僅 GET /health）免 token</li>
-<li>其餘一律須 Bearer token（預設拒絕，不特別放行任何 method）</li>
-<li>options.app.feature === 'evaluate' 且 evaluate 未開啟 → 403 EVALUATE_DISABLED</li>
-<li>options.app.feature === 'system' 且系統級關閉（enableSystem=false）→ 403 SYSTEM_DISABLED
-onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 onRequest 之前即以 400 擋下格式不合之 Host，
-本套件之 onRequest 執行不到；此處把「Hapi 回 400 且本套件之 Host 判定為拒絕」的請求改為本套件之 403 FORBIDDEN_HOST（契約不變）
-每次拒絕都把原因碼記在 request.app.denied（操作紀錄用）
-注意：Hapi 內建之 notFound 與 CORS 預檢（OPTIONS）特殊路由不經 onPreAuth（server.ext 於建立後才註冊，
-不會重建特殊路由之生命週期；api-security 之預檢測試鎖定此行為）。預檢因此不需 token，且已受 onRequest 的 Origin／Host 檢查；
-它只回 CORS 標頭，不執行任何 handler。</li>
-</ul></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line476">line 476</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-parameters">Parameters:</h5>
-    
-
-<table class="params">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>cfg</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Object</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>resolveSecurity 之回傳</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<h5 class="h5-returns">Returns:</h5>
-
-        
-
-
-<dl class="param-type">
-    <dt>
-        Type
-    </dt>
-    <dd>
-        
-<span class="param-type">Object</span>
-
-
-
-    </dd>
-</dl>
-
-    
-
-
-
-        
-            
-
-    
-
     <h4 class="name" id="defaultAuditFile"><span class="type-signature"></span>defaultAuditFile<span class="signature">(port, host<span class="signature-attributes">opt</span>, homedir<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {String}</span></h4>
 
     
@@ -2740,7 +2656,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line238">line 238</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line221">line 221</a>
     </li></ul></dd>
     
 
@@ -2991,7 +2907,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line220">line 220</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line203">line 203</a>
     </li></ul></dd>
     
 
@@ -3241,7 +3157,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line562">line 562</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line416">line 416</a>
     </li></ul></dd>
     
 
@@ -3396,7 +3312,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line188">line 188</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line183">line 183</a>
     </li></ul></dd>
     
 
@@ -3534,7 +3450,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
 
     
 
-    <h4 class="name" id="parseHostHeader"><span class="type-signature"></span>parseHostHeader<span class="signature">(v)</span><span class="type-signature"> &rarr; {String|null}</span></h4>
+    <h4 class="name" id="isScriptError"><span class="type-signature"></span>isScriptError<span class="signature">(err, info)</span><span class="type-signature"> &rarr; {Boolean}</span></h4>
 
     
 
@@ -3544,13 +3460,14 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>解析 Host 標頭，回傳小寫之主機名稱（IPv6 保留中括號），格式不合回傳 null</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>執行頁內腳本之失敗，是否為腳本自己之錯誤</p>
+<p>名額之失敗、本套件之逾時（code 為 TIMEOUT）與 Chrome 已關閉以外者皆是。腳本可拋出名為 TimeoutError 或含任何文字之錯誤，故不看 name 與其餘文字</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line205">line 205</a>
+        <a href="util_failInfo.mjs.html">util/failInfo.mjs</a>, <a href="util_failInfo.mjs.html#line99">line 99</a>
     </li></ul></dd>
     
 
@@ -3622,13 +3539,13 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
 
         <tr>
             
-                <td class="name"><code>v</code></td>
+                <td class="name"><code>err</code></td>
             
 
             <td class="type">
             
                 
-<span class="param-type">String</span>
+<span class="param-type">*</span>
 
 
 
@@ -3639,7 +3556,31 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
 
             
 
-            <td class="description last"><p>Host 標頭值</p></td>
+            <td class="description last"><p>任意之拒絕值</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>info</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>failInfo 對同一拒絕值之結果</p></td>
         </tr>
 
     
@@ -3672,10 +3613,7 @@ onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 
     </dt>
     <dd>
         
-<span class="param-type">String</span>
-|
-
-<span class="param-type">null</span>
+<span class="param-type">Boolean</span>
 
 
 
@@ -3712,7 +3650,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line254">line 254</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line237">line 237</a>
     </li></ul></dd>
     
 
@@ -4051,7 +3989,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line112">line 112</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line113">line 113</a>
     </li></ul></dd>
     
 
@@ -4209,7 +4147,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line148">line 148</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line146">line 146</a>
     </li></ul></dd>
     
 
@@ -4393,7 +4331,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line311">line 311</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line294">line 294</a>
     </li></ul></dd>
     
 
@@ -4670,7 +4608,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 
         
 <div class="param-desc">
-    <p>設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostSet, cors</p>
+    <p>設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostCheck, hostSet</p>
 </div>
 
 
@@ -4717,7 +4655,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line171">line 171</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line169">line 169</a>
     </li></ul></dd>
     
 
@@ -4919,7 +4857,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line47">line 47</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line48">line 48</a>
     </li></ul></dd>
     
 
@@ -5077,7 +5015,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line189">line 189</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line190">line 190</a>
     </li></ul></dd>
     
 
@@ -5438,7 +5376,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 12:04:52 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Dec 25 2026 01:27:57 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

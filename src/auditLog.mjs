@@ -3,9 +3,10 @@ import fs from 'fs'
 import path from 'path'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import { errText } from './util/errText.mjs'
+import failCode from './util/failCode.mjs'
 
 
-// 操作紀錄（audit log）：每次經 HTTP 之控制動作與每次被閘門拒絕之請求，各記一行 JSON（JSONL）。
+// 操作紀錄（audit log）：每次經 HTTP 之控制動作與每次被關卡拒絕之請求，各記一行 JSON（JSONL）。
 // 隱私原則：參數摘要一律由「白名單欄位」複製而來，絕不展開整個 payload；
 // token（Authorization）、/keyboard/type 之文字、/chrome/evaluate 之 script 全文、URL 之查詢字串／片段／帳密、請求本體，一律不記；
 // 此外寫入器對「目前的 token 全文」做最後一道清除（不論它經由哪個載體進到紀錄項），Origin／Host 只記通過語法檢查之值。
@@ -205,9 +206,16 @@ function normIp(a) {
     return (m ? m[1] : s).slice(0, 64)
 }
 
-// 未註冊路徑是使用者可控字串：截斷，且過長的片段（可能是被誤放進路徑的 token 或其他機敏值）遮蔽
+// 未註冊路徑是使用者可控字串：去除查詢字串與片段、截斷，且過長的片段（可能是被誤放進路徑的 token 或其他機敏值）與含 @ 之片段（可能為帳密，如 //使用者:密碼@主機/）遮蔽。
+// 請求目標無法解析時，hapi 以其原文為 path，可能為帶帳密、查詢字串之網址：不以 / 開頭者一律只記 <invalid>，
+// 例外為 *（OPTIONS *）與空字串（請求目標不含路徑），兩者原樣記
 function maskPath(p) {
-    return String(p).slice(0, MAX_PATH).split('/').map((seg) => (seg.length > MAX_SEGMENT ? '<long>' : seg)).join('/')
+    const s = String(p)
+    if (s === '' || s === '*') return s
+    if (!s.startsWith('/')) return '<invalid>'
+    const [s1] = s.split(/[?#]/, 1)
+    const s2 = s1.split('/').map((seg) => (seg.includes('@') ? '<masked>' : seg)).join('/') // 先於截長，截斷處落在帳密中間時才不會留下半段
+    return s2.slice(0, MAX_PATH).split('/').map((seg) => (seg.length > MAX_SEGMENT ? '<long>' : seg)).join('/')
 }
 
 // Origin 只記 scheme://host[:port]（去除帳密、路徑、查詢字串）；無法解析者記 <invalid>
@@ -229,62 +237,56 @@ function cleanHost(v) {
     return /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/.test(s) ? s.slice(0, MAX_HEADER) : '<invalid>'
 }
 
+// 被關卡拒絕之種類：一律記錄（任何端點，含未註冊路徑與公開路由）
+const DENIED_KINDS = new Set(['unauthorized', 'forbidden', 'badHost', 'badOrigin', 'undeclared'])
+
 /**
- * 由 Hapi request（於 response 事件時）組出一筆紀錄；不該記的請求回傳 null
+ * 由 Hapi request（於 response 事件時）與關卡之結果組出一筆紀錄；不該記的請求回傳 null
  *
- * 記：被閘門拒絕者（任何端點，含未註冊路徑與 /health）；已註冊且非公開之路由（成功、驗證失敗、handler 失敗皆記）
- * 不記：公開路由成功（/health）、未註冊路徑之 404、預檢成功
+ * 記：被關卡拒絕者（任何端點，含未註冊路徑與 /health；含請求目標不含路徑或無法解析者）；已註冊且非公開之路由（成功、驗證失敗、操作失敗皆記）
+ * 不記：公開路由之其他結果（/health）、未註冊路徑之 404、預檢成功
  *
  * @param {Object} request Hapi request
+ * @param {Object} result 關卡之結果（`gate.resultOf(request)`：gate、kind、status）
  * @returns {Object|null}
  */
-export function buildAuditEntry(request) {
-    if (!request || typeof request !== 'object') return null
-    const app = request.app || {}
-    const denied = typeof app.denied === 'string' && app.denied !== '' ? app.denied : ''
-    const route = request.route || {}
-    const registered = typeof route.path === 'string' && route.path !== '/{p*}'
-    const isPublic = !!(route.settings && route.settings.app && route.settings.app.public === true)
-    if (!denied && (!registered || isPublic)) return null
+export function buildAuditEntry(request, result) {
+    const { gate, kind, status } = result
+    // badRequest 而沒有對應之路由：請求目標不含路徑、無法解析，或路徑參數無法解碼，於對到路由之前即被拒
+    const denied = DENIED_KINDS.has(kind) || (kind === 'badRequest' && gate === null)
+    const { app, headers, info, route } = request
+    const registered = route.path !== '/{p*}'
+    if (!denied && (!registered || gate === 'public')) return null
 
-    const info = request.info || {}
-    const res = request.response
-    let status = 0
-    let source
-    if (res) {
-        status = (res.isBoom ? res.output && res.output.statusCode : res.statusCode) || 0
-        source = res.source
-    }
     const received = Number(info.received) || Date.now()
     const responded = Number(info.responded) || Date.now()
 
     const e = {
         ts: new Date(received).toISOString(),
-        method: String(request.method || '').toUpperCase(),
+        method: request.method.toUpperCase(),
         // 已註冊路由記路由樣板（不可能含機敏值）；未註冊路徑記遮蔽後之原值
-        path: registered ? route.path.slice(0, MAX_PATH) : maskPath(request.path || ''),
+        path: registered ? route.path.slice(0, MAX_PATH) : maskPath(request.path),
         ip: normIp(app.auditIp || info.remoteAddress), // 請求一開始取下之位址優先（客戶端中途斷線後 socket 位址即不可得）
-        status,
+        status, // 499 為沒有送出回覆
         ms: Math.max(0, responded - received),
-    }
-    // 只取結果旗標與穩定代碼，不取錯誤訊息全文與回應內容（例如截圖 base64）；回應本體無 ok 欄位者（例如 GET /chrome）以 HTTP 狀態推導
-    if (source && typeof source === 'object' && typeof source.ok === 'boolean') {
-        e.ok = source.ok
-        if (typeof source.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(source.code)) e.code = source.code
-    }
-    else if (status > 0) {
-        e.ok = status < 400
+        ...getOutcome(kind, status, gate, app.opResult),
     }
     if (denied) {
-        e.denied = denied.slice(0, 64)
-        const h = request.headers || {}
-        if (denied === 'FORBIDDEN_ORIGIN' && h.origin !== undefined) e.origin = cleanOrigin(h.origin)
-        if (denied === 'FORBIDDEN_HOST' && h.host !== undefined) e.host = cleanHost(h.host)
+        e.denied = e.code
+        if (kind === 'badOrigin' && headers.origin !== undefined) e.origin = cleanOrigin(headers.origin)
+        if (kind === 'badHost' && headers.host !== undefined) e.host = cleanHost(headers.host)
     }
-    else if (app.auditParams && typeof app.auditParams === 'object') {
+    else if (app.auditParams) {
         e.params = app.auditParams
     }
     return e
+}
+
+// 成敗與代碼：關卡記到之失敗為準；沒有失敗，或請求端已離開（aborted，操作可能照常做完）者，看操作自己之結果（路由包裝所留之 opResult）
+function getOutcome(kind, status, gate, opResult) {
+    if (kind !== '' && kind !== 'aborted') return { ok: false, code: failCode(kind, gate?.can) }
+    if (opResult) return opResult
+    return kind === '' ? { ok: status < 400 } : { ok: false, code: failCode(kind) }
 }
 
 
@@ -431,9 +433,9 @@ export function createAuditLogger(cfg, deps = {}) {
         }
     }
 
-    const record = (request) => {
+    const record = (request, result) => {
         try {
-            const e = buildAuditEntry(request)
+            const e = buildAuditEntry(request, result)
             if (e) write(e)
         }
         catch (err) {

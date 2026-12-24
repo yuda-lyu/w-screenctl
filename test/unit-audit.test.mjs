@@ -165,19 +165,23 @@ describe('unit-audit', function() {
 
     // ───────────────────────────────────────────────────────────
     describe('buildAuditEntry', () => {
+        const SYSTEM = { can: 'system' }
         const req = (o = {}) => ({
             method: 'post',
             path: '/mouse/click',
-            route: { path: o.routePath === undefined ? '/mouse/click' : o.routePath, settings: { app: o.app || {} } },
+            route: { path: o.routePath === undefined ? '/mouse/click' : o.routePath },
             headers: o.headers || {},
             info: { remoteAddress: o.ip || '127.0.0.1', received: 1790000000000, responded: 1790000000042 },
-            response: o.response === undefined ? { statusCode: 200, source: { ok: true } } : o.response,
-            app: o.appState || {},
+            app: o.app || {},
             ...(o.over || {}),
         })
+        // 關卡之結果（gate.resultOf(request) 之形狀）
+        const res = (kind = '', status = 200, gate = SYSTEM) => ({ gate, kind, status })
+        const build = (o, ...a) => buildAuditEntry(req(o), res(...a))
+        const UNKNOWN_PATH = '/{p*}' // 未註冊路徑於 Hapi 之路由樣板
 
         it('A01 已註冊之控制路由：記 ts(ISO)、method(大寫)、path、ip、status、ms、ok、params', () => {
-            const e = buildAuditEntry(req({ appState: { auditParams: { x: 1, y: 2, button: 1 } } }))
+            const e = build({ app: { auditParams: { x: 1, y: 2, button: 1 }, opResult: { ok: true } } })
             assert.deepEqual(e, {
                 ts: new Date(1790000000000).toISOString(),
                 method: 'POST',
@@ -189,99 +193,128 @@ describe('unit-audit', function() {
                 params: { x: 1, y: 2, button: 1 },
             })
         })
-        it('A01 handler 失敗（HTTP 200、ok:false）→ 記 ok:false 與 code', () => {
-            const e = buildAuditEntry(req({ response: { statusCode: 200, source: { ok: false, code: 'CHROME_NOT_OPEN', error: 'secret detail' } } }))
-            assert.equal(e.ok, false)
-            assert.equal(e.code, 'CHROME_NOT_OPEN')
-            assert.ok(!JSON.stringify(e).includes('secret detail'), '不記錯誤訊息全文')
-        })
-        it('A03 閘門拒絕：記 denied（原因碼）、status、ip、path，無 params；Origin／Host 拒絕多記該標頭值（截斷）', () => {
-            const e1 = buildAuditEntry(req({
-                routePath: '/{p*}',
-                appState: { denied: 'FORBIDDEN_ORIGIN', auditParams: { x: 1 } },
-                headers: { origin: 'https://evil.example', host: '127.0.0.1:7000', authorization: 'Bearer SECRET-TOKEN-VALUE' },
-                response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_ORIGIN', error: 'forbidden' } },
-            }))
-            assert.equal(e1.denied, 'FORBIDDEN_ORIGIN')
-            assert.equal(e1.status, 403)
-            assert.equal(e1.origin, 'https://evil.example')
-            assert.equal(e1.params, undefined)
-            assert.ok(!JSON.stringify(e1).includes('SECRET-TOKEN-VALUE'))
-            const e2 = buildAuditEntry(req({
-                routePath: '/{p*}',
-                appState: { denied: 'FORBIDDEN_HOST' },
-                headers: { host: 'evil.example' + 'x'.repeat(500) },
-                response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_HOST' } },
-            }))
-            assert.equal(e2.denied, 'FORBIDDEN_HOST')
-            assert.ok(e2.host.length <= 200)
-            const e3 = buildAuditEntry(req({ appState: { denied: 'UNAUTHORIZED' }, headers: { authorization: 'Bearer wrong-token-12345678' }, response: { statusCode: 401, source: { ok: false, code: 'UNAUTHORIZED' } } }))
-            assert.equal(e3.denied, 'UNAUTHORIZED')
-            assert.equal(e3.origin, undefined)
-            assert.equal(e3.host, undefined)
-            assert.ok(!JSON.stringify(e3).includes('wrong-token'))
+
+        // 三節 8 之對照：成敗、代碼、拒絕原因、是否附參數；每列為 [說明, 關卡結果, 操作結果, 期望]
+        const P = { x: 1 }
+        const CASES = [
+            ['成功', res('', 200), { ok: true }, { status: 200, ok: true, params: P }],
+            ['沒有操作結果而成功（GET /chrome）', res('', 200, 'login'), undefined, { status: 200, ok: true, params: P }],
+            ['沒有操作結果而狀態碼為 399', res('', 399, 'login'), undefined, { status: 399, ok: true, params: P }],
+            ['沒有操作結果而狀態碼為 400', res('', 400, 'login'), undefined, { status: 400, ok: false, params: P }],
+            ['操作失敗', res('UNKNOWN', 500), { ok: false, code: 'UNKNOWN' }, { status: 500, ok: false, code: 'UNKNOWN', params: P }],
+            ['操作成功而結果無法序列化：以關卡記到之失敗為準', res('badResponse', 500), { ok: true }, { status: 500, ok: false, code: 'BAD_RESPONSE', params: P }],
+            ['Chrome 未開啟', res('CHROME_NOT_OPEN', 503), { ok: false, code: 'CHROME_NOT_OPEN' }, { status: 503, ok: false, code: 'CHROME_NOT_OPEN', params: P }],
+            ['欄位不合', res('VALIDATION', 400), undefined, { status: 400, ok: false, code: 'VALIDATION', params: P }],
+            ['壞 JSON、Cookie 格式不合', res('badRequest', 400), undefined, { status: 400, ok: false, code: 'BAD_REQUEST', params: P }],
+            ['本體過大', res('bodyTooLarge', 413), undefined, { status: 413, ok: false, code: 'BODY_TOO_LARGE', params: P }],
+            ['內容型別不支援', res('badMediaType', 415), undefined, { status: 415, ok: false, code: 'BAD_MEDIA_TYPE', params: P }],
+            ['本體逾時而收得到回覆', res('bodyTimeout', 408), undefined, { status: 408, ok: false, code: 'BODY_TIMEOUT', params: P }],
+            ['本體逾時而由伺服器中斷連線', res('bodyTimeout', 499), undefined, { status: 499, ok: false, code: 'BODY_TIMEOUT', params: P }],
+            ['請求端離開而操作沒有開始', res('aborted', 499), undefined, { status: 499, ok: false, code: 'ABORTED', params: P }],
+            ['請求端離開而操作做完', res('aborted', 499), { ok: true }, { status: 499, ok: true, params: P }],
+            ['請求端離開而操作失敗', res('aborted', 499), { ok: false, code: 'TIMEOUT' }, { status: 499, ok: false, code: 'TIMEOUT', params: P }],
+            ['權杖不合', res('unauthorized', 401), undefined, { status: 401, ok: false, code: 'UNAUTHORIZED', denied: 'UNAUTHORIZED' }],
+            ['系統級關閉', res('forbidden', 403), undefined, { status: 403, ok: false, code: 'SYSTEM_DISABLED', denied: 'SYSTEM_DISABLED' }],
+            ['evaluate 關閉', res('forbidden', 403, { can: 'evaluate' }), undefined, { status: 403, ok: false, code: 'EVALUATE_DISABLED', denied: 'EVALUATE_DISABLED' }],
+            ['不認得之權限名稱', res('forbidden', 403, { can: 'systen' }), undefined, { status: 403, ok: false, code: 'FORBIDDEN', denied: 'FORBIDDEN' }],
+            ['沒有宣告之路由', res('undeclared', 403, null), undefined, { status: 403, ok: false, code: 'UNDECLARED', denied: 'UNDECLARED' }],
+            ['Host 不允許', res('badHost', 403), undefined, { status: 403, ok: false, code: 'FORBIDDEN_HOST', denied: 'FORBIDDEN_HOST', host: 'evil.example' }],
+            ['來源不允許', res('badOrigin', 403), undefined, { status: 403, ok: false, code: 'FORBIDDEN_ORIGIN', denied: 'FORBIDDEN_ORIGIN', origin: 'https://evil.example' }],
+            ['請求目標不含路徑', res('badRequest', 400, null), undefined, { status: 400, ok: false, code: 'BAD_REQUEST', denied: 'BAD_REQUEST' }],
+        ]
+        for (const [label, result, opResult, want] of CASES) {
+            it(`A01/A03 結果欄：${label}`, () => {
+                const app = { auditParams: P, ...(opResult ? { opResult } : {}) }
+                const e = buildAuditEntry(req({ app, headers: { host: 'evil.example', origin: 'https://evil.example', authorization: 'Bearer SECRET-TOKEN-VALUE' } }), result)
+                assert.deepEqual(e, { ts: new Date(1790000000000).toISOString(), method: 'POST', path: '/mouse/click', ip: '127.0.0.1', ms: 42, ...want })
+            })
+        }
+
+        it('A03 拒絕時 Origin／Host 標頭缺漏者不附該欄；過長者截斷', () => {
+            assert.ok(!Object.hasOwn(build({}, 'badHost', 403), 'host'))
+            assert.ok(!Object.hasOwn(build({}, 'badOrigin', 403), 'origin'))
+            assert.ok(build({ headers: { host: 'evil.example' + 'x'.repeat(500) } }, 'badHost', 403).host.length <= 200)
         })
         it('A03 Origin／Host 只記通過語法檢查之值：帳密、路徑、查詢字串不落檔；無法解析者記 <invalid>', () => {
-            const o = (origin) => buildAuditEntry(req({ routePath: '/{p*}', appState: { denied: 'FORBIDDEN_ORIGIN' }, headers: { origin }, response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_ORIGIN' } } })).origin
+            const o = (origin) => build({ routePath: UNKNOWN_PATH, headers: { origin } }, 'badOrigin', 403, null).origin
             assert.equal(o('https://user:pw@evil.example/p?token=SECRET#h'), 'https://evil.example')
             assert.equal(o('http://evil.example:8080'), 'http://evil.example:8080')
             assert.equal(o('null'), 'null')
             assert.equal(o('not an origin'), '<invalid>')
             assert.equal(o('javascript:alert(1)'), '<invalid>')
-            const h = (host) => buildAuditEntry(req({ routePath: '/{p*}', appState: { denied: 'FORBIDDEN_HOST' }, headers: { host }, response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_HOST' } } })).host
+            const h = (host) => build({ routePath: UNKNOWN_PATH, headers: { host } }, 'badHost', 403, null).host
             assert.equal(h('evil.example:7000'), 'evil.example:7000')
             assert.equal(h('[::1]:7000'), '[::1]:7000')
             assert.equal(h('user:pw@evil.example'), '<invalid>')
             assert.equal(h('a b'), '<invalid>')
             assert.equal(h('evil.example/path?token=SECRET'), '<invalid>')
         })
-        it('A01 結果欄：回應本體無 ok（例如 GET /chrome 之狀態快照）時以 HTTP 狀態推導；code 只收穩定代碼格式', () => {
-            const snap = buildAuditEntry(req({ response: { statusCode: 200, source: { state: 'open', url: 'https://example.com/' } } }))
-            assert.equal(snap.ok, true)
-            assert.equal(snap.code, undefined)
-            assert.equal(buildAuditEntry(req({ response: { statusCode: 500, source: { error: 'x' } } })).ok, false)
-            assert.equal(buildAuditEntry(req({ response: null })).ok, undefined, '無回應（斷線）不推導')
-            const weird = buildAuditEntry(req({ response: { statusCode: 200, source: { ok: false, code: 'contains secret detail and spaces' } } }))
-            assert.equal(weird.ok, false)
-            assert.equal(weird.code, undefined, '非穩定代碼格式者不記')
-        })
         it('A03 未註冊路徑被拒：過長片段（可能是被誤放進路徑的 token）遮蔽為 <long>；已註冊路由記路由樣板而非原始路徑', () => {
-            const e = buildAuditEntry(req({ routePath: '/{p*}', appState: { denied: 'FORBIDDEN_HOST' }, over: { path: '/probe/abcdefghijklmnopqrstuvwxyz0123456789/x' }, headers: { host: 'evil.example' }, response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_HOST' } } }))
+            const e = build({ routePath: UNKNOWN_PATH, over: { path: '/probe/abcdefghijklmnopqrstuvwxyz0123456789/x' } }, 'badHost', 403, null)
             assert.equal(e.path, '/probe/<long>/x')
-            const r = buildAuditEntry(req({ appState: { denied: 'UNAUTHORIZED' }, over: { path: '/mouse/click' }, response: { statusCode: 401, source: { ok: false, code: 'UNAUTHORIZED' } } }))
-            assert.equal(r.path, '/mouse/click')
+            assert.equal(build({ over: { path: '/mouse/click/' } }, 'unauthorized', 401).path, '/mouse/click')
         })
-        it('A01 不記：公開路由成功（/health）、未註冊路徑之 404、預檢成功', () => {
-            assert.equal(buildAuditEntry(req({ routePath: '/health', app: { public: true }, over: { path: '/health', method: 'get' } })), null)
-            assert.equal(buildAuditEntry(req({ routePath: '/{p*}', over: { path: '/no/such' }, response: { statusCode: 404, source: { error: 'Not Found' } } })), null)
-            assert.equal(buildAuditEntry(req({ routePath: '/{p*}', over: { method: 'options' }, response: { statusCode: 200 } })), null)
+        it('A01 請求目標不含路徑者之 path 為空字串，OPTIONS * 為 *；皆為被拒絕者', () => {
+            for (const p of ['', '*']) {
+                const e = build({ routePath: UNKNOWN_PATH, over: { path: p } }, 'badRequest', 400, null)
+                assert.deepEqual([e.path, e.denied], [p, 'BAD_REQUEST'])
+            }
+        })
+        it('A02 未註冊路徑之 path 不含查詢字串、片段與帳密：不以 / 開頭者一律為 <invalid>；以 / 開頭者先截去第一個 ? 或 # 起之部分，再截長與遮蔽', () => {
+            for (const [p, want] of [
+                ['http://127.0.0.1:99999/login?pw=FAKE-QUERY', '<invalid>'],
+                ['http://FAKE-USER:FAKE-PASS@127.0.0.1:99999/login', '<invalid>'],
+                ['*?pw=FAKE-QUERY', '<invalid>'],
+                ['**', '<invalid>'],
+                ['login/FAKE-QUERY', '<invalid>'],
+                [' /login', '<invalid>'],
+                ['/login?pw=FAKE-QUERY', '/login'],
+                ['/login?pw=FAKE-QUERY-LONGER-THAN-A-SEGMENT', '/login'], // 先截斷才遮蔽：不因查詢字串而把路徑記為 <long>
+                ['/login#FAKE-QUERY', '/login'],
+                ['/login#FAKE-QUERY?x=1', '/login'],
+                ['//[?pw=FAKE-QUERY', '//['],
+                ['/?FAKE-QUERY', '/'],
+                [`/${'a'.repeat(30)}/x?/FAKE-QUERY`, '/<long>/x'],
+                ['//FAKE-USER:FAKE-PASS@h/x?pw=1', '//<masked>/x'], // 雙斜線起首之帳密寫法：短於片段上限者亦遮蔽
+                ['/http://FAKE-USER:FAKE-PASS@h/x', '/http://<masked>/x'],
+                [`/${'ab/'.repeat(64)}FAKE-USER:FAKE-PASS@h`, `/${'ab/'.repeat(64)}<masked`], // 截斷處落在該片段中間：不留下帳密之前半段
+                [`/${'a/'.repeat(150)}?FAKE-QUERY`, `/${'a/'.repeat(150)}`.slice(0, 200)],
+            ]) {
+                for (const a of [['badHost', 403, null], ['badOrigin', 403, null], ['badRequest', 400, null], ['undeclared', 403, null]]) {
+                    const e = build({ routePath: UNKNOWN_PATH, over: { path: p } }, ...a)
+                    assert.equal(e.path, want, p)
+                    assert.ok(!JSON.stringify(e).includes('FAKE'), p)
+                }
+            }
+        })
+        it('A01 不記：公開路由（/health，含 HEAD、Cookie 格式不合與請求端離開者）、未註冊路徑之 404、預檢成功；HEAD 之控制路由照記', () => {
+            for (const method of ['get', 'head']) {
+                const o = { routePath: '/health', over: { path: '/health', method } }
+                assert.equal(build(o, '', 200, 'public'), null)
+                assert.equal(build(o, 'badRequest', 400, 'public'), null)
+                assert.equal(build(o, 'aborted', 499, 'public'), null)
+            }
+            assert.equal(build({ routePath: UNKNOWN_PATH, over: { path: '/no/such' } }, 'notFound', 404, null), null)
+            assert.equal(build({ routePath: UNKNOWN_PATH, over: { method: 'options' } }, '', 200, null), null)
+            assert.equal(build({ routePath: '/chrome', over: { path: '/chrome', method: 'head' } }, '', 200, 'login').method, 'HEAD')
         })
         it('A03 公開路由被拒（/health 遇外站 Origin）仍記；未註冊路徑被拒（Host 不符）仍記', () => {
-            const a = buildAuditEntry(req({ routePath: '/health', app: { public: true }, appState: { denied: 'FORBIDDEN_ORIGIN' }, headers: { origin: 'https://evil.example' }, over: { path: '/health', method: 'get' }, response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_ORIGIN' } } }))
+            const a = build({ routePath: '/health', headers: { origin: 'https://evil.example' }, over: { path: '/health', method: 'get' } }, 'badOrigin', 403, 'public')
             assert.equal(a.path, '/health')
             assert.equal(a.denied, 'FORBIDDEN_ORIGIN')
-            const b = buildAuditEntry(req({ routePath: '/{p*}', appState: { denied: 'FORBIDDEN_HOST' }, headers: { host: 'evil.example' }, over: { path: '/probe' }, response: { statusCode: 403, source: { ok: false, code: 'FORBIDDEN_HOST' } } }))
+            const b = build({ routePath: UNKNOWN_PATH, headers: { host: 'evil.example' }, over: { path: '/probe' } }, 'badHost', 403, null)
             assert.equal(b.path, '/probe')
         })
-        it('A01 Boom 錯誤回應（無 source）、連線中斷（response=null）、IPv4-mapped 位址、過長路徑', () => {
-            const boom = buildAuditEntry(req({ response: { isBoom: true, output: { statusCode: 400 } } }))
-            assert.equal(boom.status, 400)
-            assert.equal(boom.ok, false)
-            const aborted = buildAuditEntry(req({ response: null }))
-            assert.equal(aborted.status, 0)
-            const mapped = buildAuditEntry(req({ ip: '::ffff:192.168.1.5' }))
-            assert.equal(mapped.ip, '192.168.1.5')
+        it('A01 IPv4-mapped 位址、請求一開始記下之位址優先、過長路徑', () => {
+            assert.equal(build({ ip: '::ffff:192.168.1.5' }).ip, '192.168.1.5')
             // 請求一開始記下的位址（app.auditIp）優先；socket 位址已不可得（空字串）時仍可記
             const gone = { remoteAddress: '', received: 1790000000000, responded: 1790000000042 }
-            const early = buildAuditEntry(req({ over: { info: gone }, appState: { auditIp: '10.1.2.3' } }))
-            assert.equal(early.ip, '10.1.2.3')
-            assert.equal(buildAuditEntry(req({ over: { info: gone }, appState: {} })).ip, '')
-            const long = buildAuditEntry(req({ routePath: '/{p*}', appState: { denied: 'FORBIDDEN_HOST' }, over: { path: '/' + 'a'.repeat(1000) } }))
-            assert.ok(long.path.length <= 200)
+            assert.equal(build({ over: { info: gone }, app: { auditIp: '10.1.2.3' } }).ip, '10.1.2.3')
+            assert.equal(build({ over: { info: gone } }).ip, '')
+            assert.ok(build({ routePath: UNKNOWN_PATH, over: { path: '/' + 'a'.repeat(1000) } }, 'badHost', 403, null).path.length <= 200)
         })
         it('A01 路徑為使用者可控字串：含換行／引號時仍是單行合法 JSON', () => {
-            const e = buildAuditEntry(req({ routePath: '/{p*}', appState: { denied: 'UNAUTHORIZED' }, over: { path: '/a\nb"c' }, response: { statusCode: 401, source: { ok: false, code: 'UNAUTHORIZED' } } }))
-            const line = JSON.stringify(e)
+            const line = JSON.stringify(build({ routePath: UNKNOWN_PATH, over: { path: '/a\nb"c' } }, 'badHost', 403, null))
             assert.ok(!line.includes('\n'))
             assert.equal(JSON.parse(line).path, '/a\nb"c')
         })
@@ -631,22 +664,21 @@ describe('unit-audit', function() {
             // 把每個使用者可控欄位都灌到上限，且內容為 JSON 需跳脫成 6 字元之控制字元（最壞膨脹 6 倍）
             const evil = '\u0001'.repeat(100000)
             const req = {
-                app: { denied: 'FORBIDDEN_ORIGIN', auditIp: evil },
+                app: { auditIp: evil },
                 method: 'GET',
                 path: `/${'a'.repeat(23)}/`.repeat(5000),
                 route: { path: '/{p*}' },
                 headers: { origin: `https://${'a'.repeat(100000)}.example`, host: evil },
                 info: { received: 1, responded: 2, remoteAddress: evil },
-                response: { statusCode: 403, source: { ok: false, code: 'A'.repeat(64) } },
             }
             const worst = []
-            worst.push(JSON.stringify(buildAuditEntry(req)).length)
+            for (const kind of ['badOrigin', 'badHost']) worst.push(JSON.stringify(buildAuditEntry(req, { gate: null, kind, status: 403 })).length)
             // 已註冊路由之參數摘要：以最大之各欄位
             const big = 'x'.repeat(100000)
             for (const [m, p] of [['POST', '/chrome/open'], ['POST', '/chrome/navigate'], ['POST', '/keyboard/key'], ['POST', '/chrome/evaluate'], ['POST', '/screenshot']]) {
                 const params = summarizeParams(m, p, { url: `https://${big}.example/${big}?q=${big}`, mode: big, keys: big.replace(/x/g, '\u0001'), script: big, text: big, region: { x: 1, y: 1, width: 1, height: 1 }, window: { x: 1, y: 1, width: 1, height: 1 }, viewport: { width: 1, height: 1 }, userData: big, opt: { headless: true } })
-                const reg = { app: { auditParams: params }, method: m, route: { path: p }, info: { received: 1, responded: 2, remoteAddress: evil }, response: { statusCode: 200, source: { ok: true } } }
-                worst.push(JSON.stringify(buildAuditEntry(reg)).length)
+                const reg = { app: { auditParams: params }, method: m, headers: {}, route: { path: p }, info: { received: 1, responded: 2, remoteAddress: evil } }
+                worst.push(JSON.stringify(buildAuditEntry(reg, { gate: 'login', kind: '', status: 200 })).length)
             }
             for (const n of worst) assert.ok(n < 10000, `一筆紀錄最壞長度 ${n} 應 < 10000（maskDiagText 之截斷門檻 20000，留 2 倍餘裕）`)
         })
@@ -713,10 +745,14 @@ describe('unit-audit', function() {
             assert.equal(warns.length, 1)
         })
 
-        it('A04 record(request)：對不該記的請求不寫檔；request 結構異常不丟例外', () => {
-            const { file, lg } = mk('record')
-            assert.doesNotThrow(() => lg.record(null))
-            assert.doesNotThrow(() => lg.record({}))
+        it('A04 record(request, result)：對不該記的請求不寫檔；request 結構異常不丟例外、不建檔、警告一次', () => {
+            const { file, lg, warns } = mk('record')
+            const result = { gate: 'login', kind: '', status: 200 }
+            assert.doesNotThrow(() => lg.record({ app: {}, headers: {}, info: {}, route: { path: '/health' } }, { ...result, gate: 'public' }))
+            assert.equal(warns.length, 0)
+            assert.doesNotThrow(() => lg.record(null, result))
+            assert.doesNotThrow(() => lg.record({}, result))
+            assert.doesNotThrow(() => lg.record({}, null))
             assert.equal(fs.existsSync(file), false)
         })
     })
@@ -755,12 +791,12 @@ describe('unit-audit', function() {
             assert.equal(R({ enableSystem: '' }).enableSystem, true)
         })
 
-        it('A04 auditLogFile 非字串（false／數字／物件／陣列）→ 拒絕啟動，不默默改用環境變數或預設位置；空白視為未給', () => {
+        it('A04 auditLogFile 給了而無效（非字串、空白）→ 拒絕啟動，不默默改用環境變數或預設位置；undefined／null 為未給', () => {
             const f = path.join(fdTmp, 'x.jsonl')
             for (const bad of [false, true, 123, {}, [], [f]]) {
                 assert.throws(() => R({ auditLogFile: bad }, { SCREENCTL_AUDIT_LOG_FILE: f }), /refusing to start.*auditLogFile/, JSON.stringify(bad))
             }
-            assert.equal(R({ auditLogFile: ' ' }, { SCREENCTL_AUDIT_LOG_FILE: f }).audit.file, f)
+            assert.throws(() => R({ auditLogFile: ' ' }, { SCREENCTL_AUDIT_LOG_FILE: f }), { code: 'SCREENCTL_CONFIG', message: 'refusing to start: invalid auditLogFile: must be a non-blank string' })
             assert.equal(R({ auditLogFile: undefined }).audit.file, defaultAuditFile(7000, '127.0.0.1'))
             assert.equal(R({ auditLogFile: null }).audit.file, defaultAuditFile(7000, '127.0.0.1'))
         })
@@ -807,13 +843,13 @@ describe('unit-audit', function() {
             assert.throws(() => R({}, { SCREENCTL_AUDIT_LOG: 'maybe' }), /refusing to start/)
         })
 
-        it('A04 路徑、上限、份數：選項 > 環境變數；相對路徑轉絕對；空白視為未給', () => {
+        it('A04 路徑、上限、份數：選項 > 環境變數；相對路徑轉絕對；空白之選項拒絕', () => {
             const f = path.join(fdTmp, 'x.jsonl')
             assert.equal(R({ auditLogFile: f }).audit.file, f)
             assert.equal(R({}, { SCREENCTL_AUDIT_LOG_FILE: f }).audit.file, f)
             assert.equal(R({ auditLogFile: f }, { SCREENCTL_AUDIT_LOG_FILE: '/other/y.jsonl' }).audit.file, f)
             assert.equal(R({ auditLogFile: './rel.jsonl' }).audit.file, path.resolve('./rel.jsonl'))
-            assert.equal(R({ auditLogFile: '   ' }).audit.file, defaultAuditFile(7000, '127.0.0.1'))
+            assert.throws(() => R({ auditLogFile: '   ' }), { code: 'SCREENCTL_CONFIG', message: 'refusing to start: invalid auditLogFile: must be a non-blank string' })
             assert.equal(R({ auditLogMaxBytes: 4096 }).audit.maxBytes, 4096)
             assert.equal(R({}, { SCREENCTL_AUDIT_LOG_MAX_BYTES: '8192' }).audit.maxBytes, 8192)
             assert.equal(R({ auditLogMaxBytes: 4096 }, { SCREENCTL_AUDIT_LOG_MAX_BYTES: '8192' }).audit.maxBytes, 4096)

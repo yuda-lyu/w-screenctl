@@ -72,9 +72,8 @@ describe('api-evaluate：POST /chrome/evaluate', function() {
             throw new Error('ReferenceError: foo is not defined')
         }
         const r = await post('foo')
-        assert.equal(r.json.ok, false)
-        assert.equal(r.json.error, 'ReferenceError: foo is not defined')
-        assert.notEqual(r.json.code, 'TIMEOUT')
+        assert.equal(r.status, 500)
+        assert.deepEqual(r.json, { ok: false, error: 'ReferenceError: foo is not defined', code: 'UNKNOWN', retry: 'never' })
     })
 
     it('逾時（page.evaluate 永不完成）：5 秒後回 TIMEOUT / after_1s，訊息為固定格式 evaluate timeout[5000ms]', async function() {
@@ -83,7 +82,7 @@ describe('api-evaluate：POST /chrome/evaluate', function() {
         const t0 = Date.now()
         const r = await post('while(true){}')
         const dt = Date.now() - t0
-        assert.equal(r.status, 200)
+        assert.equal(r.status, 504)
         assert.equal(r.json.ok, false)
         // spec（SC9）：改用 pmTimeout 後之固定訊息格式 `<label> timeout[<N>ms]`
         assert.equal(r.json.error, 'evaluate timeout[5000ms]')

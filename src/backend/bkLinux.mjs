@@ -19,7 +19,7 @@ import { getChromeRss as getChromeRssDefault } from '../util/chromeRss.mjs'
  * | 其他（非零離開碼、訊號、其他原因無法啟動、引數無效；execCli 回傳異形、無 `failReason` 或拋錯） | `BACKEND_FAILED` | `<程式> failed` |
  *
  * 失敗種類只看 execCli 結果之機器可讀欄位 `failReason` 與 `errorCode`，不比對 `error` 文字，亦不看訊息或輸出文字是否含 "timeout"
- * （打字內容含該字樣時不得被誤判為逾時；`errClassify` 亦以 `err.code === 'TIMEOUT'` 為準）。
+ * （打字內容含該字樣時不得被誤判為逾時；`failInfo` 亦以 `err.code === 'TIMEOUT'` 為準）。
  *
  * 逾時時間：除 `type` 外之呼叫固定 5 秒；`xdotool type` 依該段文字長度增加：`min(300000, 5000 + 30 × 字數)` 毫秒（見 {@link typeTimeoutMs}）。
  */
@@ -135,7 +135,8 @@ export function createBkLinux(deps = {}) {
         await xdotool(['key', '--', String(keys)])
     }
 
-    async function keyboardType(text) {
+    // isLate：路由之時限已到（回覆已送出、名額即將讓出）時為 true，其餘各段不再送出，以免插進下一個操作
+    async function keyboardType(text, { isLate = () => false } = {}) {
         // ASCII printable 走 xdotool type，控制字元 (\t \n \r) 對應特殊鍵，其他非 ASCII 走 xdotool key U<codepoint>
         const SPECIAL_CTRL = { 0x09: 'Tab', 0x0A: 'Return', 0x0D: 'Return' }
         const parts = []
@@ -158,6 +159,7 @@ export function createBkLinux(deps = {}) {
             parts.push({ type: 'ascii', text: asciiBuffer })
         }
         for (const part of parts) {
+            if (isLate()) return
             if (part.type === 'ascii') {
                 // 逾時隨該段文字長度增加（有上限）：xdotool 逐字按鍵，耗時與字數成正比
                 await xdotool(['type', '--clearmodifiers', '--', part.text], typeTimeoutMs(part.text.length))

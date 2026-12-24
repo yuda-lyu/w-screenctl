@@ -16,6 +16,7 @@ const USAGE = `Usage: node g.mjs [options]
   --no-system             disable the system-level endpoints (/screenshot, /mouse/*, /keyboard/*): 403 SYSTEM_DISABLED; Chrome-only use (env SCREENCTL_ENABLE_SYSTEM=0)
   --no-audit-log          do not write the audit log (default: every control action and rejected request is recorded; env SCREENCTL_AUDIT_LOG=0)
   --audit-log-file <path> audit log location (default ~/.w-screenctl/audit-<port>.jsonl; env SCREENCTL_AUDIT_LOG_FILE; size/rotation: SCREENCTL_AUDIT_LOG_MAX_BYTES, SCREENCTL_AUDIT_LOG_KEEP)
+  --log-detail            print the original error of failed operations to the console (may contain URLs, page text and typed text, including passwords; default off)
   -h, --help              show this help
 
 Token: env SCREENCTL_TOKEN, or a token file, or generated at startup (loopback only). Port: env PORT (default 7000; a given but invalid value refuses to start).`
@@ -32,6 +33,7 @@ try {
             'no-system': { type: 'boolean' },
             'no-audit-log': { type: 'boolean' },
             'audit-log-file': { type: 'string' },
+            'log-detail': { type: 'boolean' },
             'help': { type: 'boolean', short: 'h' },
         },
         strict: true,
@@ -50,13 +52,14 @@ if (values.help) {
 
 const opt = {}
 if (values.host) opt.host = values.host
-if (values['token-file']) opt.tokenFile = values['token-file']
+if (values['token-file'] !== undefined) opt.tokenFile = values['token-file']
 if (values.evaluate) opt.enableEvaluate = true
 if (values['allow-origin']) opt.allowedOrigins = values['allow-origin']
 if (values['allow-host']) opt.allowedHosts = values['allow-host']
 if (values['no-system']) opt.enableSystem = false
 if (values['no-audit-log']) opt.auditLog = false
-if (values['audit-log-file']) opt.auditLogFile = values['audit-log-file']
+if (values['audit-log-file'] !== undefined) opt.auditLogFile = values['audit-log-file']
+if (values['log-detail']) opt.logDetail = true
 
 WScreenctl(opt).catch((err) => {
     // 設定有誤／不安全而拒絕啟動：只印訊息，不印堆疊

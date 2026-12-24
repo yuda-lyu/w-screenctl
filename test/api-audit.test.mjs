@@ -238,7 +238,9 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             assert.deepEqual(bCalls[2], ['mouseDrag', 1, 2, 3, 4, 1])
             assert.deepEqual(bCalls[3], ['mouseScroll', 5, 6, 'down', 3])
             assert.deepEqual(bCalls.filter((x) => x[0] === 'keyboardKey').map((x) => x[1]), ['Return', 'p', 'ctrl+a', 'hunter2'])
-            assert.deepEqual(bCalls.find((x) => x[0] === 'keyboardType'), ['keyboardType', SECRET_TEXT])
+            const typed = bCalls.find((x) => x[0] === 'keyboardType')
+            assert.deepEqual(typed.slice(0, 2), ['keyboardType', SECRET_TEXT])
+            assert.equal(typeof typed[2].isLate, 'function')
             // Chrome 頁面級：實際送進頁面之值
             const chromeOnly = (name) => cCalls.filter((x) => x[0] === name)
             assert.deepEqual(chromeOnly('open')[0][1].userDataDir.endsWith('profile'), true)
@@ -339,7 +341,7 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             await H.stop(s)
         })
 
-        it('A01 handler 丟例外（後端、open、close 失敗）：HTTP 200 + ok:false，各記恰一筆（ok:false、code 為穩定代碼），仍記參數摘要', async () => {
+        it('A01 handler 丟例外（後端、open、close 失敗）：HTTP 500 + ok:false，各記恰一筆（ok:false、code 為穩定代碼），仍記參數摘要', async () => {
             const f2 = path.join(fdTmp, 'throws.jsonl')
             const boom = () => {
                 throw new Error('boom: secret internal detail')
@@ -351,13 +353,13 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             const calls = [['POST', '/mouse/click', { x: 3, y: 4 }], ['POST', '/chrome/open', { url: 'https://example.com/z?k=v' }], ['DELETE', '/chrome', undefined]]
             for (const [m, p, body] of calls) {
                 const r = await tap2.request({ port: P_PAR + 102, method: m, path: p, body, headers: auth() })
-                assert.equal(r.status, 200)
+                assert.equal(r.status, 500)
                 assert.equal(r.json.ok, false, p)
             }
             const all = readEntries(f2)
             assert.equal(all.length, 3, '各記恰一筆')
             for (const e of all) {
-                assert.equal(e.status, 200)
+                assert.equal(e.status, 500)
                 assert.equal(e.ok, false)
                 assert.equal(e.code, 'UNKNOWN')
                 assert.ok(!JSON.stringify(e).includes('secret internal detail'), '不記錯誤訊息全文')
@@ -414,7 +416,7 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             await H.stop(s)
         })
 
-        it('A01 handler 失敗（Chrome 未開，HTTP 200、ok:false）：記 ok:false 與 code，仍記參數摘要', async () => {
+        it('A01 handler 失敗（Chrome 未開，HTTP 503、ok:false）：記 ok:false 與 code，仍記參數摘要', async () => {
             const f2 = path.join(fdTmp, 'closed.jsonl')
             const s = await H.start({ port: P_PAR, auditLogFile: f2, enableEvaluate: true, backend: makeBackend([]), chromeManager: makeChrome([], { open: false }) })
             const tap2 = tapResponses(s)
@@ -423,7 +425,7 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             const all = readEntries(f2)
             assert.equal(all.length, 1, 'handler 失敗應恰一筆')
             const [e] = all
-            assert.equal(e.status, 200)
+            assert.equal(e.status, 503)
             assert.equal(e.ok, false)
             assert.equal(e.code, 'CHROME_NOT_OPEN')
             assert.deepEqual(e.params, { scriptLen: SECRET_SCRIPT.length, scriptSha256: sha(SECRET_SCRIPT) })

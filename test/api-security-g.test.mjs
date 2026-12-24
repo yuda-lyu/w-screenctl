@@ -142,7 +142,7 @@ describe('api-security-g：node g.mjs', function() {
         await waitUp(port, h)
         const tok = fs.readFileSync(fTok, 'utf8').trim()
         const ev = await rawRequest({ port, method: 'POST', path: '/chrome/evaluate', body: { script: '1+1' }, headers: { authorization: `Bearer ${tok}` } })
-        assert.equal(ev.status, 200)
+        assert.equal(ev.status, 503)
         assert.equal(ev.json.code, 'CHROME_NOT_OPEN')
         assert.match(h.stderr() + h.stdout(), /\/chrome\/evaluate is ENABLED/)
         await stop(h)
@@ -306,14 +306,15 @@ describe('api-security-g：node g.mjs', function() {
         await assertPortFree(port)
     })
 
-    // 請求目標不含路徑者（規則 SEC-15）：以原始 TCP 送出，node:http 用戶端不會產生這種請求列；伺服器一律以子行程起
+    // 請求目標不含路徑者（規則 SEC-15）：以原始 TCP 送出，node:http 用戶端不會產生這種請求列；伺服器一律以子行程起。
+    // 目標之主機須與 Host 相同，不同者為 403（見 api-permissions P7）
     const NO_PATH_CASES = [
         { name: 'g17', port: 8765, label: '有設定 token、無白名單', tok: 'g17-token-0123456789abcdef-XX', host: '127.0.0.1' },
         { name: 'g18', port: 8766, label: '未設定 token（自動產生）、無白名單', tok: '', host: '127.0.0.1' },
         { name: 'g19', port: 8767, label: '有設定 token、有 Origin 與 Host 白名單', tok: 'g19-token-0123456789abcdef-XX', host: 'proxy.lan', origin: 'https://a.example', args: ['--allow-origin', 'https://a.example', '--allow-host', 'proxy.lan'] },
     ]
     for (const c of NO_PATH_CASES) {
-        it(`R15/A03 請求目標不含路徑 → 400 VALIDATION（各方法、有無帶 token 皆同），每次其後之正常請求照常受理，拒絕與正常請求各記一筆（${c.label}）`, async () => {
+        it(`R15/A03 請求目標不含路徑 → 400 BAD_REQUEST（各方法、有無帶 token 皆同），每次其後之正常請求照常受理，拒絕與正常請求各記一筆（${c.label}）`, async () => {
             const { port } = c
             const fTok = path.join(fdTmp, `${c.name}.token`)
             const h = runG({ name: c.name, args: c.args || [], env: { PORT: String(port), ...(c.tok ? { SCREENCTL_TOKEN: c.tok } : { SCREENCTL_TOKEN_FILE: fTok }) } })
@@ -322,7 +323,7 @@ describe('api-security-g：node g.mjs', function() {
             const authorization = `Bearer ${tok}`
             const expected = []
             for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'OPTIONS']) {
-                for (const target of ['x://h.test', 'x://h.test?a=1']) {
+                for (const target of [`x://${c.host}`, `x://${c.host}?a=1`]) {
                     for (const withToken of [false, true]) {
                         const where = `${method} ${target} token=${withToken}`
                         const text = [
@@ -338,25 +339,50 @@ describe('api-security-g：node g.mjs', function() {
                         const r = await rawSocket({ port, text })
                         assert.equal(r.status, 400, where)
                         // HEAD 之回應沒有本體；其餘為本套件格式、固定訊息（不回顯請求目標）
-                        assert.deepEqual(r.json, method === 'HEAD' ? null : { ok: false, error: 'invalid request target: must include a path', code: 'VALIDATION', retry: 'never' }, where)
+                        assert.deepEqual(r.json, method === 'HEAD' ? null : { ok: false, error: 'bad request', code: 'BAD_REQUEST', retry: 'never' }, where)
                         const ok = await rawRequest({ port, path: '/chrome', headers: { authorization } })
                         assert.equal(ok.status, 200, `${where} 之後的正常請求`)
                         assert.equal(ok.json.state, 'closed')
-                        expected.push([method, '', 400, false, 'VALIDATION', 'VALIDATION', '127.0.0.1', undefined])
+                        expected.push([method, '', 400, false, 'BAD_REQUEST', 'BAD_REQUEST', '127.0.0.1', undefined])
                         expected.push(['GET', '/chrome', 200, true, undefined, undefined, '127.0.0.1', {}])
                     }
                 }
             }
-            // 操作紀錄：被拒絕者照閘門之慣例各記一筆（denied 為回應之 code），不含請求目標與 token
+            // 操作紀錄：被拒絕者各記一筆（denied 為回應之 code），不含請求目標與 token
             const f = path.join(fdTmp, `${c.name}.audit.jsonl`)
             await waitFileLines(f, expected.length)
             const all = fs.readFileSync(f, 'utf8')
             const lines = all.split('\n').filter(Boolean).map((x) => JSON.parse(x))
             assert.deepEqual(lines.map((x) => [x.method, x.path, x.status, x.ok, x.code, x.denied, x.ip, x.params]), expected)
-            assert.ok(!all.includes('h.test') && !all.includes(tok))
+            assert.ok(!all.includes('a=1') && !all.includes(tok))
             await stop(h)
         })
     }
+
+    it('--log-detail → 失敗之紀錄含例外原文；未給者只有摘要；回覆皆為固定文字', async () => {
+        const port = 8768
+        const tok = 'g20-token-0123456789abcdef-XX'
+        for (const [name, args] of [['g20', []], ['g21', ['--log-detail']]]) {
+            const h = runG({ name, args, env: { PORT: String(port), SCREENCTL_TOKEN: tok } })
+            await waitUp(port, h)
+            const r = await rawRequest({ port, method: 'POST', path: '/chrome/navigate', body: { url: 'https://example.com/' }, headers: { authorization: `Bearer ${tok}` } })
+            assert.deepEqual([r.status, r.json], [503, { ok: false, error: 'chrome is not open', code: 'CHROME_NOT_OPEN', retry: 'after_recovery' }], name)
+            await waitFileLines(path.join(fdTmp, `${name}.err.log`), 1)
+            await stop(h)
+            assert.ok(h.stderr().includes('[w-screenctl] request failed'), name)
+            assert.equal(h.stderr().includes('chrome closed'), args.length > 0, name) // 例外原文
+        }
+    })
+
+    it('--token-file ""、--audit-log-file "" → 退出碼 1，stderr 為固定訊息，未監聽', async () => {
+        const port = 8769
+        for (const [name, flag, opt] of [['g22', '--token-file', 'tokenFile'], ['g23', '--audit-log-file', 'auditLogFile']]) {
+            const h = runG({ name, args: [flag, ''], env: { PORT: String(port) } })
+            assert.equal((await h.exited).code, 1, flag)
+            assert.equal(h.stderr().trim(), `refusing to start: invalid ${opt}: must be a non-empty string`, flag)
+        }
+        await assertPortFree(port)
+    })
 
     it('旗標錯誤 → 退出碼 2 並印出用法；--help → 退出碼 0', async () => {
         const bad = runG({ name: 'g7', args: ['--bogus'] })
@@ -365,7 +391,7 @@ describe('api-security-g：node g.mjs', function() {
         const help = runG({ name: 'g8', args: ['--help'] })
         assert.equal((await help.exited).code, 0)
         assert.match(help.stdout(), /--evaluate/)
-        for (const flag of ['--no-system', '--no-audit-log', '--audit-log-file']) assert.ok(help.stdout().includes(flag), `--help 應列出 ${flag}`)
+        for (const flag of ['--no-system', '--no-audit-log', '--audit-log-file', '--log-detail']) assert.ok(help.stdout().includes(flag), `--help 應列出 ${flag}`)
         assert.ok(!/--token\b/.test(help.stdout().replace(/--token-file/g, '')), '不提供 --token 旗標（避免出現在行程列表）')
     })
 })

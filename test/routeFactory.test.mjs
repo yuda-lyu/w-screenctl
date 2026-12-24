@@ -1,199 +1,129 @@
-import assert from 'node:assert/strict'
-import { errResponse, systemRoute, chromeRoute, lifecycleRoute } from '../src/routeFactory.mjs'
+// unit：src/routeFactory.mjs（操作路由之包裝）
+//
+// spec：帳本 FAIL-01、LANE-01。失敗一律拋 gate.genFail（代碼、狀態碼、固定文字，原例外於 cause），成敗留於 request.app.opResult，不自行寫主控台。
+// 名額、時限、補做放開經真 HTTP 之行為見 api-lanes；此處以替身關卡與真名額驗證包裝本身。
 
-// 攔截 console.error（路由包裝在失敗時以 console.error 記一行 [<name>] failed: <訊息>）
-async function captureErr(fn) {
-    const orig = console.error
+import assert from 'node:assert/strict'
+import genRouteFactory from '../src/routeFactory.mjs'
+import genLane from '../src/util/genLane.mjs'
+import { consoleText } from './tools/consoleText.mjs'
+
+// 替身之關卡：genFail 只把引數帶在錯誤上
+class Fail extends Error {
+
+    constructor(kind, status, msg, { data, cause }) {
+        super(msg)
+        Object.assign(this, { kind, status, data })
+        this.cause = cause
+    }
+
+}
+const gate = { genFail: (...a) => new Fail(...a) }
+
+const LANE = () => genLane({ maxConcurrent: 1, maxQueue: 0, queueTimeoutMs: 1000 })
+const genReq = (payload = {}) => ({ payload, app: {}, active: () => true, raw: { res: { once: () => {} } } })
+const chromeStub = (open, page = {}) => ({ isOpen: () => open, withPage: async (fn) => fn({ page }) })
+
+// 執行一次，回傳所拋之錯誤（或結果）與期間之主控台輸出
+async function call(handler, request = genReq()) {
+    const orig = { ...console }
     const lines = []
-    console.error = (...a) => lines.push(a.map(String).join(' '))
+    for (const k of ['log', 'info', 'warn', 'error']) console[k] = (...a) => lines.push(consoleText(a))
     try {
-        const r = await fn()
-        return { r, out: lines.join('\n') }
+        const out = await handler(request).then((r) => ({ r }), (err) => ({ err }))
+        return { ...out, lines, opResult: request.app.opResult }
     }
     finally {
-        console.error = orig
+        Object.assign(console, orig)
     }
 }
 
-const REQ = { payload: {} }
-const chromeStub = (open, rejectWith) => ({
-    isOpen: () => open,
-    withPage: async () => {
-        throw rejectWith
-    },
-})
+const rejecting = (v) => async () => {
+    throw v
+}
 
-describe('errResponse', () => {
+const UNKNOWN = ['UNKNOWN', 500, 'the operation failed', { retry: 'never' }]
+const CLOSED = ['CHROME_NOT_OPEN', 503, 'chrome is not open', { retry: 'after_recovery' }]
+const brief = (e) => [e.kind, e.status, e.message, e.data]
 
-    it('chromeState=closed → retry: after_recovery', () => {
-        const err = new Error('chrome closed')
-        err.chromeState = 'closed'
-        assert.equal(errResponse(err).retry, 'after_recovery')
-    })
+describe('routeFactory', () => {
 
-    it('chromeState=dead → retry: after_recovery', () => {
-        const err = new Error('chrome dead')
-        err.chromeState = 'dead'
-        assert.equal(errResponse(err).retry, 'after_recovery')
-    })
-
-    it('timeout message → retry: after_1s', () => {
-        const err = new Error('xdotool timeout')
-        assert.equal(errResponse(err).retry, 'after_1s')
-    })
-
-    it('unknown error → retry: never', () => {
-        const err = new Error('xdotool not found in PATH')
-        assert.equal(errResponse(err).retry, 'never')
-    })
-
-    it('non-Error coerces safely', () => {
-        const r = errResponse('plain string')
-        assert.equal(r.ok, false)
-        assert.equal(r.error, 'plain string')
-        assert.equal(r.retry, 'never')
-        assert.equal(r.code, 'UNKNOWN')
-    })
-
-    it('shape is { ok, error, code, retry }', () => {
-        const r = errResponse(new Error('foo'))
-        assert.deepEqual(Object.keys(r).sort(), ['code', 'error', 'ok', 'retry'])
-    })
-
-    it('Playwright Target closed → after_recovery + CHROME_NOT_OPEN', () => {
-        const err = new Error('Target page, context or browser has been closed')
-        const r = errResponse(err)
-        assert.equal(r.retry, 'after_recovery')
-        assert.equal(r.code, 'CHROME_NOT_OPEN')
-    })
-
-    it('未匹配的環境錯誤 → never / UNKNOWN', () => {
-        const err = new Error('spawn xdotool ENOENT')
-        const r = errResponse(err)
-        assert.equal(r.retry, 'never')
-        assert.equal(r.code, 'UNKNOWN')
-    })
-
-    // SC-D4／SC-4（訊息取得改用 wsemi getErrorMessage）：任何型別之 reject 值皆得到可讀訊息，且取訊息本身不拋錯
-    describe('SC-D4 訊息取得（getErrorMessage）', () => {
-
-        it('字串 reject → error 為原文（不是 undefined）', () => {
-            assert.equal(errResponse('disk full').error, 'disk full')
-        })
-
-        it('數字、物件 reject → 可讀文字；{ message } 物件取其 message', () => {
-            assert.equal(errResponse(404).error, '404')
-            assert.equal(errResponse({ message: 'obj msg' }).error, 'obj msg')
-            assert.equal(errResponse({ a: 1 }).error, '{"a":1}')
-        })
-
-        it('cause 不外洩進對外訊息（只取 message；避免串入內部細節）', () => {
-            const e = new Error('top', { cause: new Error('inner secret') })
-            assert.equal(errResponse(e).error, 'top')
-        })
-
-        it('無訊息可取（null、undefined、new Error()）→ 固定之 unknown error，不給空字串', () => {
-            for (const v of [null, undefined, new Error(''), '']) {
-                const r = errResponse(v)
-                assert.equal(r.error, 'unknown error', String(v))
-                assert.equal(r.code, 'UNKNOWN')
+    const wrappers = [
+        ['genOp', (v) => genRouteFactory(gate, null).genOp('mouse/click', LANE(), rejecting(v))],
+        ['genPageOp（Chrome 開啟中）', (v) => genRouteFactory(gate, chromeStub(true)).genPageOp('chrome/mouse/click', LANE(), rejecting(v))],
+    ]
+    for (const [name, make] of wrappers) {
+        it(`${name}：任何拒絕值皆拋 genFail（固定文字、原例外於 cause），opResult 為失敗，主控台 0 則`, async () => {
+            for (const v of [new Error('C:/secret/path'), 'plain boom', null, undefined, new Error(''), 404, { a: 1 }]) {
+                const { err, lines, opResult } = await call(make(v))
+                assert.ok(err instanceof Fail, String(v))
+                assert.deepEqual(brief(err), UNKNOWN, String(v))
+                assert.equal(err.cause, v)
+                assert.deepEqual(opResult, { ok: false, code: 'UNKNOWN' })
+                assert.deepEqual(lines, [])
             }
         })
 
-        it('message 取值會拋錯之物件（getter 拋錯）→ 不拋錯、照常回 { ok: false }', () => {
-            const evil = {}
-            Object.defineProperty(evil, 'message', {
-                get() {
-                    throw new Error('getter boom')
-                }
-            })
-            const r = errResponse(evil)
-            assert.equal(r.ok, false)
-            assert.equal(typeof r.error, 'string')
-            assert.equal(r.code, 'UNKNOWN')
+        it(`${name}：失敗之分類依 failInfo（逾時、鍵名不認得）`, async () => {
+            const tmo = (await call(make(Object.assign(new Error('x'), { code: 'TIMEOUT' })))).err
+            assert.deepEqual(brief(tmo), ['TIMEOUT', 504, 'the operation timed out', { retry: 'after_1s' }])
+            const key = (await call(make(new Error('keyboard.press: Unknown key: "abc"')))).err
+            assert.deepEqual(brief(key), ['VALIDATION', 400, '"keys" has an unknown key name', { retry: 'never' }])
         })
+    }
 
-        it('已撤銷之 Proxy 作為 reject 值 → 不拋錯', () => {
-            const { proxy, revoke } = Proxy.revocable({}, {})
-            revoke()
-            const r = errResponse(proxy)
-            assert.equal(r.ok, false)
-            assert.equal(typeof r.error, 'string')
-        })
-
-        it('timeout 字樣之字串訊息仍分類為 TIMEOUT（既有行為不變）', () => {
-            assert.equal(errResponse('socket timed out').code, 'TIMEOUT')
-        })
+    it('成功：回傳函數之結果，opResult 為成功；函數收到 payload 與 step', async () => {
+        const seen = []
+        const { genOp, genPageOp } = genRouteFactory(gate, chromeStub(true, { id: 'page' }))
+        const a = await call(genOp('mouse/click', LANE(), async (p, step) => {
+            seen.push(p, typeof step.isLate, step.isLate(), typeof step.setRelease)
+            return { ok: true, a: 1 }
+        }), genReq({ x: 1 }))
+        assert.deepEqual([a.r, a.opResult, a.lines], [{ ok: true, a: 1 }, { ok: true }, []])
+        assert.deepEqual(seen, [{ x: 1 }, 'function', false, 'function'])
+        const b = await call(genPageOp('chrome/mouse/click', LANE(), async (page, p, step) => [page.id, p, step.isLate()]), genReq({ x: 2 }))
+        assert.deepEqual([b.r, b.opResult], [['page', { x: 2 }, false], { ok: true }])
     })
 
-    // SC-D4：三個路由包裝在失敗時之 console 紀錄，字串 reject 修前記為 "failed: undefined"
-    describe('SC-D4 路由包裝之 console 失敗紀錄', () => {
+    it('沒有本體（payload 為 null）→ 函數收到空物件', async () => {
+        const { genOp } = genRouteFactory(gate, null)
+        assert.deepEqual((await call(genOp('chrome/delete', LANE(), async (p) => p), genReq(null))).r, {})
+    })
 
-        const wrappers = [
-            ['systemRoute', (rej) => systemRoute('sys/x', async () => {
-                throw rej
-            })],
-            ['lifecycleRoute', (rej) => lifecycleRoute('life/x', async () => {
-                throw rej
-            })],
-            ['chromeRoute（Chrome 開啟中）', (rej) => chromeRoute('chr/x', chromeStub(true, rej), async () => 1)],
-        ]
-
-        for (const [name, make] of wrappers) {
-            it(`${name}：字串 reject → console 記原文，回應 error 為原文`, async () => {
-                const { r, out } = await captureErr(() => make('plain boom')(REQ, {}))
-                assert.match(out, /\] failed: plain boom$/m)
-                assert.ok(!out.includes('undefined'), out)
-                assert.deepEqual([r.ok, r.error, r.code], [false, 'plain boom', 'UNKNOWN'])
-            })
-
-            it(`${name}：Error reject → console 記其 message（既有行為不變）`, async () => {
-                const { r, out } = await captureErr(() => make(new Error('real error'))(REQ, {}))
-                assert.match(out, /\] failed: real error$/m)
-                assert.equal(r.error, 'real error')
-            })
-
-            it(`${name}：null／undefined／無訊息 reject → 不拋錯，console 與回應皆為 unknown error`, async () => {
-                for (const v of [null, undefined, new Error('')]) {
-                    const { r, out } = await captureErr(() => make(v)(REQ, {}))
-                    assert.match(out, /\] failed: unknown error$/m, String(v))
-                    assert.equal(r.error, 'unknown error')
-                }
-            })
+    it('genPageOp（Chrome 已關閉）：不論拒絕值為何（Error、字串、null、函式、已帶 chromeState），皆為 CHROME_NOT_OPEN／503／after_recovery', async () => {
+        const tagged = Object.assign(new Error('starting up'), { chromeState: 'starting' })
+        for (const v of [new Error('page died'), 'plain boom', null, Object.assign(() => {}, { note: 'fn reject' }), tagged]) {
+            const { err, opResult } = await call(genRouteFactory(gate, chromeStub(false)).genPageOp('chrome/mouse/click', LANE(), rejecting(v)))
+            assert.deepEqual(brief(err), CLOSED, String(v))
+            assert.deepEqual(opResult, { ok: false, code: 'CHROME_NOT_OPEN' })
         }
+    })
 
-        it('chromeRoute（Chrome 已關閉）＋字串 reject：不因對原始型別賦值而拋 TypeError，歸類為 CHROME_NOT_OPEN', async () => {
-            const { r, out } = await captureErr(() => chromeRoute('chr/x', chromeStub(false, 'plain boom'), async () => 1)(REQ, {}))
-            assert.deepEqual([r.ok, r.error, r.code, r.retry], [false, 'plain boom', 'CHROME_NOT_OPEN', 'after_recovery'])
-            assert.match(out, /\] failed: plain boom$/m)
-        })
+    it('genOp 不看 Chrome 是否開啟（/chrome/open 啟動失敗時 Chrome 本就未開）', async () => {
+        const { err } = await call(genRouteFactory(gate, chromeStub(false)).genOp('chrome/open', LANE(), rejecting(new Error('browser launch failed'))))
+        assert.deepEqual(brief(err), ['UNKNOWN', 500, 'browser launch failed', { retry: 'never' }])
+    })
 
-        it('chromeRoute（Chrome 已關閉）＋ null reject：同上不拋錯', async () => {
-            const { r } = await captureErr(() => chromeRoute('chr/x', chromeStub(false, null), async () => 1)(REQ, {}))
-            assert.deepEqual([r.ok, r.code], [false, 'CHROME_NOT_OPEN'])
-        })
+    it('genPageOp isScript：腳本自己之錯誤以 data.scriptError 帶回原文，種類為 UNKNOWN／500／never；其餘失敗同一般路由', async () => {
+        const run = async (v, open = true) => (await call(genRouteFactory(gate, chromeStub(open)).genPageOp('chrome/evaluate', LANE(), rejecting(v), { isScript: true }))).err
+        for (const [v, scriptError] of [[new Error('ReferenceError: foo is not defined'), 'ReferenceError: foo is not defined'], ['my timeout', 'my timeout'], [null, 'unknown error']]) {
+            const e = await run(v)
+            assert.deepEqual(brief(e), ['UNKNOWN', 500, 'the script failed', { retry: 'never', scriptError }])
+            assert.equal(e.cause, v)
+        }
+        assert.deepEqual(brief(await run(Object.assign(new Error('evaluate timeout[5000ms]'), { code: 'TIMEOUT' }))), ['TIMEOUT', 504, 'evaluate timeout[5000ms]', { retry: 'after_1s' }])
+        assert.deepEqual(brief(await run(new Error('x'), false)), CLOSED)
+    })
 
-        it('chromeRoute（Chrome 已關閉）＋ Error reject：照舊補 chromeState（既有行為不變）', async () => {
-            const e = new Error('page died')
-            const { r } = await captureErr(() => chromeRoute('chr/x', chromeStub(false, e), async () => 1)(REQ, {}))
-            assert.equal(e.chromeState, 'closed')
-            assert.equal(r.code, 'CHROME_NOT_OPEN')
-        })
-
-        it('chromeRoute（Chrome 已關閉）＋函式作為 reject 值：與物件同樣就地補 chromeState，不另包成新 Error', async () => {
-            const f = Object.assign(() => {}, { note: 'fn reject' })
-            const { r } = await captureErr(() => chromeRoute('chr/x', chromeStub(false, f), async () => 1)(REQ, {}))
-            assert.equal(f.chromeState, 'closed')
-            assert.equal(r.code, 'CHROME_NOT_OPEN')
-        })
-
-        it('chromeRoute（Chrome 已關閉）＋錯誤已帶 chromeState：不覆寫既有標籤（照 err0 原樣傳出）', async () => {
-            const e = new Error('starting up')
-            e.chromeState = 'starting'
-            const { r } = await captureErr(() => chromeRoute('chr/x', chromeStub(false, e), async () => 1)(REQ, {}))
-            assert.equal(e.chromeState, 'starting')
-            assert.deepEqual([r.code, r.retry], ['CHROME_NOT_OPEN', 'after_recovery'])
-        })
+    it('沒有輪到執行者：函數不執行，opResult 為名額之失敗', async () => {
+        const lane = LANE()
+        lane.stop()
+        let n = 0
+        const { err, opResult } = await call(genRouteFactory(gate, null).genOp('mouse/click', lane, async () => {
+            n += 1
+        }))
+        assert.deepEqual(brief(err), ['STOPPING', 503, 'the server is stopping', { retry: 'after_1s' }])
+        assert.deepEqual([opResult, n], [{ ok: false, code: 'STOPPING' }, 0])
     })
 
 })

@@ -1,60 +1,62 @@
 # 現況(state)
 
-只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`.最後更新:2026-12-24.`package.json` 版本 1.0.106;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.123、`w-playwright` ^1.0.17、`wsemi` ^1.9.125;**不依賴 `playwright`**.
+只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(分檔 `rulebook_server.md`);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2026-12-25.`package.json` 版本 1.0.107;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.123、`w-playwright` ^1.0.17、`w-serv-gate` ^1.0.1、`wsemi` ^1.9.126;**不依賴 `playwright`**.標[晚於 1.0.107]者為該版之後之改動.
 
 ## 功能狀態
 
 | 功能 | 狀態 | 規則帳本 | 測試檔 | 已知缺口/待辦 |
 |---|---|---|---|---|
-| Chrome 生命週期(`/chrome/open`、`GET/DELETE /chrome`)、頁面操作(截圖、導頁、evaluate、頁面級滑鼠鍵盤) | 完成(本輪僅加閘門,語意未動) | — | `chromeManager`、`chromeRss`、`errClassify`、`routeFactory`、`bootRoutes`;`momo.e2e`(有頭＋外網,預設略過) | — |
+| Chrome 生命週期(`/chrome/open`、`GET/DELETE /chrome`)、頁面操作(截圖、導頁、evaluate、頁面級滑鼠鍵盤) | 完成 | LANE-01、LIMIT-01 | `chromeManager`、`chromeRss`、`routeFactory`、`bootRoutes`、`api-lanes`;`momo.e2e`(有頭＋外網,預設略過) | — |
+| 請求之關卡(w-serv-gate):Host、Origin、token、功能開關與失敗之回覆由單一出口負責;20 條路由逐條宣告權限,沒有宣告者 403 `UNDECLARED`;自加路由經 `server.app.gate.route` | 完成[晚於 1.0.107];破壞性,README〈Breaking changes(1.0.107 之後的版本起)〉 | GATE-01、GATE-02 | `api-permissions`、`bootRoutes`、`api-security` | — |
+| 失敗之分類與回覆:操作失敗回 4xx／5xx(不再 HTTP 200),`error` 為固定文字、不含例外原文(evaluate 腳本之錯誤例外);原文只在明示開啟 `logDetail` 或給 `funLog` 時進伺服端紀錄 | 完成[晚於 1.0.107];破壞性,同上 | FAIL-01 | `unit-failInfo`、`routeFactory`、`api-failures` | 所依賴之 Playwright、w-mousekey 文字須於升級時重查(帳本列表);w-mousekey 之鍵名錯誤沒有 `code`,只能比對文字開頭 |
+| 同時執行與等候:五類名額,等候數與等候時間有上限(`maxConcurrent` 10、`maxQueue` 50、`queueTimeoutMs` 60000);停止程序一開始即停止全部名額,關閉 Chrome 期間不再開始任何操作 | 完成[晚於 1.0.107] | LANE-01、OPT-01 | `unit-genLane`、`api-lanes` | 停止時執行中者至多再等 10 秒,不能設定 |
+| 各操作之整體時限,到期 504;頁面拖曳與組合鍵於失敗或到期時補做放開(組合鍵依所送之 `keys` 逐鍵放開) | 完成[晚於 1.0.107] | LIMIT-01 | `unit-genLane`、`unit-splitKeys`、`api-lanes`、`unit-bkLinux` | 到期只表示不再等待,已送出之動作無法收回;系統級操作由外部程式執行,`w-mousekey` 未給時限,本套件無法終止它;系統級之拖曳與組合鍵無從補做放開;組合鍵之補做放開,自動測試以等價之記錄替身驗;另以 playwright-core 之鍵盤類別(不起瀏覽器)核對過一次,現行之逐鍵放開未以真瀏覽器實測 |
 | Chrome 啟動經 w-playwright(唯一啟動點 `chromeManager._launch` → `wpw.launchChromiumPersistent`;命令列恰一個 `--disable-features`=Playwright 預設＋`AutofillAiWalletPrivatePasses`＋`Translate`;錯誤為 w-playwright 固定詞彙) | 完成(2026-11-13,pm-sc;含外審 terra 修正);以替身、headless shell 與副本建置之 dist 冒煙驗證接線,**真 Chrome(有頭)未驗** | PW-01～PW-05 | `unit-chromeLaunch`(16)、`api-chromeLaunch`(7,其一真啟動 headless shell);`momo.e2e`(`before` 起一次、`after` 以 `ChromeManager.shutdown` 關閉、Windows 錯誤密碼次數前後比對;未跑) | 待主控於守門監看下以 `WSCREENCTL_E2E_REAL=1` 跑 `momo.e2e`(真 Chrome 有頭,增量須 0);`E_PW_VERSION`、`E_LOGON_GUARD`、本套件 20 秒期限三格未測;登入守門佇列與本套件期限之交錯為已知限制(帳本 PW-03);`momo.e2e` 檔名未依 `e2e-` 前綴、預設埠 8080(既有,未改) |
 | 預設全套不開有頭／安裝版瀏覽器、不外連 | 完成(2026-12-04,sc859):`momo.e2e` 改 `WSCREENCTL_E2E_REAL=1` 明示開啟;`chromeManager` 之 shutdown 案裝替身;驗證工具 `test/tools/launchGuard.mjs`(攔截＋紀錄＋彙總)與 `launchGuardSelftest.mjs`(預設測試不載入) | PW-05、PW-06 | `momo.e2e`、`chromeManager` | 守門只攔 node 行程所起之子行程與連線(瀏覽器自身以 host-resolver-rules 與 net-log 處理);守門非預設掛載,新增測試後須照 PW-06 之指令再驗一次 |
-| 系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`(Windows: w-mousekey/AHK;Linux: xdotool+ImageMagick) | 完成;維持開啟,受 token 保護 | SEC-07 | `keyAlias`;閘門由 `api-security` 驗(以 Joi 400 判斷通過,不實際操作桌面) | 真實鍵鼠實際動作未於本輪重測(程式路徑未動) |
+| 系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`(Windows: w-mousekey/AHK;Linux: xdotool+ImageMagick) | 完成;維持開啟,受 token 保護 | SEC-07 | `keyAlias`;關卡由 `api-security`、`api-permissions` 驗(替身,不實際操作桌面) | 真實鍵鼠實際動作未於本輪重測(程式路徑未動) |
 | 預設只綁本機 | 完成 | SEC-01 | `unit-security`、`api-security` R01、`api-security-g` | — |
-| Bearer token(定時比較)、`/health` 免 token、未註冊路徑 | 完成 | SEC-02/03 | `unit-security`、`api-security` R02~R04 | 未註冊路徑與預檢走 Hapi 特殊路由,無 token 時回 404 而非 401(無 handler 執行,已鎖定於測試) |
-| token 來源/自動產生/token 檔 | 完成 | SEC-09/11 | `unit-security`、`api-security` R09/R11、`api-security-g` | POSIX 0600 僅在 POSIX 驗(本機 Windows 測試略過 2 條);Windows 依資料夾 ACL(已載於 README/SECURITY) |
-| CORS 預設關、Origin 白名單、Host 檢查 | 完成 | SEC-04/05/06 | `api-security` R05/R06/R10、`api-security-g` | 非迴路綁定時 Host 不檢查(刻意,需 `allowedHosts` 才啟用);該情形下格式異常之 Host 由 Hapi 21.4.13 先行回 400 且不寫紀錄(見下列 SEC-14) |
-| Hapi 21.4.13 先行 Host 驗證之調適(格式異常 Host 仍為本套件 403 FORBIDDEN_HOST 並寫一筆操作紀錄) | 完成(2026-11-12):`gate.onPreResponse`(公開 API)＋`hostVerdict` 單一判定＋`Hapi.server({ info: { remote: true } })` | SEC-14、SEC-06、AUD-04/05 | `unit-security`(R06 五案)、`api-security`(R06 四案)、`api-audit`(A02/A03、A01/A02 三案) | 已知落差:非迴路又未設 `allowedHosts` 時 Hapi 對格式異常 Host 回 400 且不寫紀錄(只有 unit 覆蓋);`:authority` 不一致之 400 在 HTTP/1.1 listener 不可達;改用 HTTP/2 listener 須重評 |
-| 請求目標不含路徑者回 400 `VALIDATION`(Host、Origin 判定之後;不論方法與有無 token),並寫一筆操作紀錄(`denied` 為 `VALIDATION`、`path` 為空字串) | 完成(晚於 1.0.106);README〈Breaking changes(1.0.105 之後的版本起)〉已載 | SEC-15、AUD-04 | `unit-security` R15、`api-security-g` R15/A03 | — |
-| `/chrome/evaluate` 預設關 | 完成(403 `EVALUATE_DISABLED`) | SEC-07 | `api-security` R07、`api-security-g` | — |
+| Bearer token(定時比較,由 w-serv-gate 負責)、`/health` 免 token、未註冊路徑 | 完成 | SEC-02/03、GATE-01 | `api-security` R02~R04、`api-permissions` P1～P4 | 未註冊路徑與預檢走 Hapi 特殊路由,無 token 時回 404 而非 401(無 handler 執行,已鎖定於測試) |
+| token 來源/自動產生/token 檔;選項 `tokenFile`、`auditLogFile` 給了而無效即 `SCREENCTL_CONFIG` 拒啟 | 完成(後者晚於 1.0.107;破壞性,README 已載) | SEC-09/11 | `unit-security`、`api-security` R09/R11、`api-security-g` | POSIX 0600 僅在 POSIX 驗(本機 Windows 測試略過 2 條);Windows 依資料夾 ACL(已載於 README/SECURITY) |
+| CORS 預設關、Origin 白名單、Host 檢查(判定由關卡負責;格式不合、重複、與請求行之主機不同者一律 403 `FORBIDDEN_HOST` 並記一筆,不論綁定位址) | 完成 | SEC-04/05/06/14 | `api-security` R05/R06/R10、`api-security-g`、`api-audit`、`api-permissions` P5～P7 | 非迴路綁定且未設 `allowedHosts` 時不限主機名稱(刻意);該設定以關卡掛在本機位址驗,不實際對外監聽 |
+| 請求目標不含路徑(含 `OPTIONS *`)或無法解析者回 400 `BAD_REQUEST`(Host、Origin 判定之後;不論方法與有無 token),並寫一筆操作紀錄(`path` 分別為空字串、`*`、`<invalid>`,不記原文) | 完成(代碼與文字於 1.0.107 之後改變,README 已載) | SEC-15、AUD-03、AUD-04 | `api-permissions` P5、P7、〈AUD-03〉、`unit-audit`、`api-security-g` R15/A03 | — |
+| `/chrome/evaluate` 預設關 | 完成(403 `EVALUATE_DISABLED`) | SEC-07 | `api-security` R07、`api-security-g`、`api-permissions` P3 | — |
 | 非迴路綁定須 token 才啟動 | 完成 | SEC-08 | `unit-security`、`api-security` R08、`api-security-g` | 「非迴路 + token 實際綁定」不在測試實跑(Windows 防火牆對話框風險),僅 unit 覆蓋 |
-| 操作紀錄(預設開):每次控制動作與被拒絕請求各一行 JSONL,參數摘要不含機敏內容 | 完成(screenctl-run02) | AUD-01~05、AUD-07 | `unit-audit`、`api-audit`、`api-security-g` | 紀錄檔 0600/目錄 0700 僅在 POSIX 驗(本機 Windows 略過);輪替失敗時丟棄新紀錄(維持有界);非防竄改;來源 IP 為 socket 位址(不信 `X-Forwarded-For`) |
+| 操作紀錄(預設開):每次控制動作與被拒絕請求各一行 JSONL,參數摘要不含機敏內容;`status` 為實際狀態碼(沒有送出回覆者 499),失敗皆有 `code` | 完成 | AUD-01~05、AUD-07 | `unit-audit`、`api-audit`、`api-security-g`、`api-failures`、`api-lanes` | 紀錄檔 0600/目錄 0700 僅在 POSIX 驗(本機 Windows 略過);輪替失敗時丟棄新紀錄(維持有界);非防竄改;來源 IP 為 socket 位址(不信 `X-Forwarded-For`) |
 | 系統級端點可關閉(`enableSystem`／`SCREENCTL_ENABLE_SYSTEM=0`／`--no-system`) | 完成;預設開(與 run01 一致) | AUD-06 | `api-audit`、`unit-audit`、`api-security-g` | 真實滑鼠鍵盤動作不在測試中實跑(替身驗證) |
-| `g.mjs` 旗標(`--host --token-file --evaluate --allow-origin --allow-host --no-system --no-audit-log --audit-log-file --help`) | 完成;刻意無 `--token` | SEC-11、AUD-05/06 | `api-security-g` | — |
+| `g.mjs` 旗標(`--host --token-file --evaluate --allow-origin --allow-host --no-system --no-audit-log --audit-log-file --log-detail --help`) | 完成;刻意無 `--token` | SEC-11、AUD-05/06、OPT-01 | `api-security-g` | — |
 | `service/`(systemd、工作排程) | 已改為本機綁定 + token 由檔案/環境變數 | — | 無自動測試(設定檔) | 未於真實 systemd/排程器實跑 |
-| README(安全預設、Upgrade Notes)、`SECURITY.md`、JSDoc | 完成 | — | — | `docs/` 由發布流程重建(未於本輪更新);`dist/` 已於 sc860 以 `toolg/gDistRollup.mjs` 重建 |
+| README(安全預設、Upgrade Notes)、`SECURITY.md`、JSDoc | 完成 | — | — | `docs/`、`dist/` 由發布流程重建(未於本輪更新) |
 | 套件匯出形狀:入口只有預設匯出,`require('w-screenctl')`／純 Node `import` 直接得啟動函式(破壞性:移除具名匯出 `errResponse`) | 完成(2026-12-04,sc860) | EXP-01 | `unit-exports` | 全部自有套件之 `src`／`server`／`test` 無任何程式取用 `errResponse`／`.default`(6 套件僅宣告 devDependency);`momo.e2e` 未跑 |
 | 監聽埠(`resolvePort`):環境變數 `PORT` > 選項 `port` > 7000;**給了而無效即 `SCREENCTL_CONFIG` 拒啟**(不再靜默改用 7000);`g.mjs` 印訊息並離開碼 1 | 完成(2026-12-14,sc1034,SC1);破壞性:原靜默落在 7000 者現拒啟,README〈共用函式取代自寫〉已載 | PRT-01 | `unit-port`、`api-port` | 選 `chkValue` 之 `'port'`(1~65535)而非 `'listenPort'`(收 0):token 檔名與紀錄檔名含埠號,須啟動前確定;被有效環境變數蓋掉之無效選項不檢查(維持既有優先序) |
-| Chrome user data 夾:環境變數 `CHROME_USER_DATA` > 選項 `fdUserData` > `./user_data`;**選項給了而無效(非字串、空字串、純空白、含 NUL)即 `SCREENCTL_CONFIG` 拒啟**;`/chrome/open` 之 `userData` 無效回 400,`ChromeManager.open()` 於關閉既有 Chrome 之前再驗並建夾;建夾失敗回固定訊息 `cannot create user data folder`(不含路徑) | 完成(晚於 1.0.105);破壞性,README〈Breaking changes(1.0.105 之後的版本起)〉已載 | UDD-01、UDD-02 | `unit-userData`、`api-userData`、`unit-chromeLaunch`、`api-chromeLaunch` | `mode:'replace'` 關閉舊 Chrome 失敗時會留下已建之空資料夾;`tokenFile` 給非字串或空白視為未給、`auditLogFile` 給非字串拒啟而空白視為未給,與本列不同(另案) |
+| Chrome user data 夾:環境變數 `CHROME_USER_DATA` > 選項 `fdUserData` > `./user_data`;**選項給了而無效(非字串、空字串、純空白、含 NUL)即 `SCREENCTL_CONFIG` 拒啟**;`/chrome/open` 之 `userData` 無效回 400,`ChromeManager.open()` 於關閉既有 Chrome 之前再驗並建夾;建夾失敗回固定訊息 `cannot create user data folder`(不含路徑) | 完成(晚於 1.0.105);破壞性,README〈Breaking changes(1.0.105 之後的版本起)〉已載 | UDD-01、UDD-02 | `unit-userData`、`api-userData`、`unit-chromeLaunch`、`api-chromeLaunch` | `mode:'replace'` 關閉舊 Chrome 失敗時會留下已建之空資料夾 |
 | 整數設定(`auditLogMaxBytes`、`auditLogKeep`)改 `chkValue`;字串設定改 `trim`;設定／啟動錯誤改 `genErr` | 完成(SC2、SC3、SC6) | CFG-01、CFG-02、CFG-03 | `unit-audit`(`resolveSecurity` 之 SC2 案)、`unit-security` | `chkValue` 較舊自寫寬鬆(收 `'1e4'`、`'+5'`、`'5.0'`),已載 README |
-| 錯誤訊息取值(`errText`＝wsemi `getErrorMessage`＋`'unknown error'`):`routeFactory`、`errClassify`、`auditLog` 寫檔警告、`WScreenctl` 關機與 token 寫檔 | 完成(SC5、SC-D4);字串型 reject 記原文、`null`／`undefined`／空訊息回 `unknown error`、取值永不拋錯 | ERR-01 | `routeFactory`、`errClassify`、`unit-audit`、`api-shutdown` | 未套(範圍外):`WScreenctl.mjs` 之 `validationFailAction`(Joi)、`chromeManager.mjs` 之 `err.message` 6 處、`security.mjs` 之 token 檔讀取訊息——皆 Error 物件,見 ERR-01 |
+| 錯誤訊息取值(`errText`＝wsemi `getErrorMessage`＋`'unknown error'`) | 完成;字串型 reject 記原文、`null`／`undefined`／空訊息回 `unknown error`、取值永不拋錯 | ERR-01 | `unit-failInfo`、`routeFactory`、`unit-audit`、`api-shutdown` | 未套:Joi 驗證失敗與 token 檔讀取失敗兩處(皆 Error 物件,見 ERR-01) |
 | 操作紀錄機密清除改 wsemi `maskDiagText`(輸出仍為 `<redacted>`) | 完成(SC4) | AUD-09 | `unit-audit` | 長度未滿 8 之機密照舊不遮蔽;`maskDiagText` 對超過 20000 字元之輸入截斷,單行紀錄遠低於此(測試鎖前提) |
 | Linux 後端(xdotool、import、free)改 wsemi `execCli`:失敗只拋固定詞彙(`<prog> failed`／`unavailable`／`timeout`),種類只讀結果之 `failReason`、`errorCode`(不比對 `error` 文字,無此鍵時歸 `failed`);`type` 逾時 `min(300000, 5000 + 30 × 字數)`;截圖暫存 `genTmpFilePath('png',{prefix:'sc_'})` | 完成(2026-12-14,SC12、SC13、SC-D2、SC-D3、SC-D5);**Linux 真機未實跑**(本機為 Windows;以 `execCli` 替身與假 xdotool 之真 HTTP 測試驗證) | BKL-01、BKL-02、BKL-03 | `unit-bkLinux`、`api-bkLinux`(`test/tools/fakeBin.mjs`、`fakeBinPreload.cjs`) | 真 xdotool／ImageMagick `import` 之實際行為與 `type` 逾時之每字耗時(30 ms 為 xdotool 預設間隔 12 ms 之 2.5 倍)未於 Linux 驗證;`import` 無假執行檔 |
 | `/health` 之 `memory` 30 秒快取改 `cache().getProxy`;按鍵別名查表改 `Object.hasOwn` | 完成(SC11／SC-D6、SC-D1) | HLT-01、KEY-01 | `api-health`、`keyAlias` | `getProxy` 會快取 `null`,故 `fun` 內於取不到時拋錯(帳本 HLT-01) |
-| 逾時改 wsemi `pmTimeout`(`chromeManager._withDeadline`、清理寬限、evaluate 5 s);lifecycle 序列化改 `pmKeyMutex`(保留 `_enqueue`) | 完成(SC7～SC10);逾時訊息改為 `<label> timeout[<N>ms]`、判定改看 `err.code === 'TIMEOUT'` | TMO-01、LCK-01、TM-07 | `chromeManager`、`api-evaluate` | src 之 `setTimeout` 只剩 `hardKillTimer` 一處 |
+| 逾時經 wsemi `pmTimeout`(`chromeManager._withDeadline`、清理寬限、evaluate 5 s、各操作之時限與補做);lifecycle 序列化經 `pmKeyMutex`(`_enqueue`) | 完成;逾時訊息為 `<label> timeout[<N>ms]`、判定看 `err.code === 'TIMEOUT'` | TMO-01、LCK-01、TM-07 | `chromeManager`、`api-evaluate`、`api-lanes` | — |
 | 計時器相關測試(事件同步;2026-10-30 tm-screenctl) | 完成:`api-audit`(32 個 sleep／輪詢站點→0)、`api-security-g`(`waitUp` 競爭子行程 exit、稽核落檔改 `fs.watch`、否定窗改後續請求界定)、`chromeManager`(queue 閘門、`_withDeadline` 補清計時器斷言)、`momo.e2e`(`sleep(5000)`→`readyState` 與截圖非空白之條件式重試);負載試驗工具 `test/tools/loadTrial.mjs`、`loadPreload.mjs`(整份複製自 wsemi 1.9.33 `test/tools/`,與 wsemi 版位元組全等,環境變數 `WSEMI_LT_*`,不退出失敗鍵 `(mocha did not exit)`,`--run-max` 預設 900 秒;已以本套件用法實跑);測試輔助 `respTap.mjs`、`fileWait.mjs` | TM-01~TM-08 | `api-audit`、`api-security-g`、`chromeManager`、`momo.e2e` | 沒有新增 `opt.onTrace`(稽核寫入器同步且無計時器,src 零改動);已知限制:計時器遲發之重複寫入僅由「收尾」總量守恆案抓,稽核寫入器若改非同步須先加 src 觀察回調;`momo.e2e` 有頭＋外網(預設略過),不納入負載試驗 |
 
 ## 最近一次驗證
 
-- 2026-12-24(請求目標不含路徑者回 400;`dist/`、`docs/` 未重建):
-  - 只跑受影響之測試檔(`--no-parallel`,逐檔):`unit-security` 50 passing / 1 pending、`api-security-g` 18 passing、`api-security` 58 passing / 1 pending、`unit-audit` 68 passing / 1 pending、`api-audit` 37 passing / 1 pending、`bootRoutes` 2 passing,皆 0 failing;pending 為 POSIX 專屬 4 案.發布前全套通過.
-  - 新增 6 案(`unit-security` 3、`api-security-g` 3).改前 `src/security.mjs` 配新測試:4 案紅(`api-security-g` 3 案全紅);變異 10 項(拿掉判定、改變先後、只認空字串、改狀態碼、不記拒絕原因、限縮於某設定或方法、擴大到非空路徑等)皆有案轉紅.
-  - 改前改後以同一批請求比對(22 種請求目標 × 5 方法):只有請求目標不含路徑者改變,其餘狀態碼與本體相同.
-- 2026-12-23(sc1499,Linux 後端以失敗種類鍵分類、user data 夾無效即拒啟;`dist/`、`docs/` 未重建):
-  - 全套 `npm test`(平行,掛 PW-06 守門)一次 **653 passing / 8 pending / 0 failing**,淨增 151 案;pending 為 `momo.e2e` 4 案＋POSIX 專屬 4 案.守門:攔下 0、瀏覽器只有受管 headless shell 1 次、非本機連線 0.
-  - 修前紅:現行測試配改前 `src/` 142 紅(SC-n1 14、`resolveUserData` 110、HTTP 與啟動 8、`ChromeManager` 9、回應不含路徑 1);`api-bkLinux` 修前修後皆綠.
-  - 變異(改動行全數 75 項):殺 74,餘 1 項等價(`fdUserData` 之預設值 `null` 換成 `undefined`,兩者皆為未給).
-  - 改前基準於 CPU 滿載時 500 passing / 2 failing,兩案皆為 `api-chromeLaunch` 之「請求 10 秒逾時」;該檔期限對滿載機器偏緊.
-  - 未驗:Linux 真機、真 Chrome(`momo.e2e`)、無權限(`EACCES`)之建夾失敗.
-  - 其後改為先建立 user data 夾、再關閉既有 Chrome(建夾失敗時不動既有者):新增之 3 案對改前 `src/` 皆紅;全套再跑(2026-12-23 18:28)**653 passing / 8 pending / 0 failing**.
-- 2026-12-14(sc1034,自寫通用函式改用 wsemi 與六項缺陷;**未提交、未發布、`package.json` 版本與 `dist/`、`docs/` 未動**):全套 `npm test`(平行)連跑 3 次皆 **502 passing / 8 pending / 0 failing**,另以 `--no-parallel` 全套一次亦 502／8／0;基準(HEAD `ee17d10`)**336 passing / 8 pending / 0 failing**,pending 名單逐項相同(`momo.e2e` 4 案＋POSIX 專屬 4 案);淨增 166 案(新測試檔 7 個:`unit-port`、`api-port`、`unit-bkLinux`、`api-bkLinux`、`api-health`、`api-shutdown`、`api-evaluate`;另 6 個既有檔增補或改寫)。修前紅:新測試對 HEAD 之 src 跑,`unit-bkLinux`＋`api-bkLinux` 40 案紅(其中 34 案為 HEAD 無 `createBkLinux` 之載入面紅,6 案為真 HTTP 之行為紅:打字內容外洩、含 timeout 字樣被誤判逾時、5 秒內打不完長文字),其餘 9 檔 73 案紅。**變異**(`mutcheck`,取樣 200／489 個,種子 954):首輪殺 162、存活 31、逾時 7;逐項處置後 **192 殺、8 等價、0 未處置**——補測試轉殺 22(含 `type` 切段邊界、捲動四方向、機密長度恰 8、`redact: []`、非 `EEXIST` 之 token 寫檔失敗、函式作為 reject 值、清理寬限 30 秒之 mock timers 4 案)、`--bail` 重跑轉殺 7(逾時者)＋1(M002,工具於平行執行時因工作者崩潰誤判存活);8 等價之證據見回報附件 `probeEquiv.mjs`。任務書四項必殺變異皆殺(拿掉固定詞彙 C001／C002、恢復以文字判逾時 C003～C005〔C005 為 `_launch`,補雙向兩案後殺〕、拿掉 `Object.hasOwn` C006／C007、拿掉長度放寬 C008～C010),另 SC1／SC4／`errText` 變異 C011～C014 皆殺(C011 之 `g.mjs` 守門由 20 秒降為 10 秒後殺)。`eslint`:改動之 src 與新測試 0 錯誤,`chromeManager.test.mjs` 之 10 個 `brace-style` 為 HEAD 既有。**未驗**:Linux 真機之 xdotool／ImageMagick `import`(本機為 Windows;以替身與假 xdotool 驗)、`momo.e2e`(有頭＋外網,預設略過)、真 Chrome.
-- 2026-12-04(sc860,套件匯出形狀):全套 `npm test` 一次(守門掛於 npm script 內全部 node 行程)**336 passing / 8 pending / 0 failing**(pending 名單同 sc859;新增 `unit-exports` 3 案);守門彙總:攔下 0、瀏覽器啟動僅受管 headless shell 1 次、非本機連線 0;錯誤密碼次數前後皆 0;修前紅 3/3,變異 5/5;`dist` 重建只動主入口之 `.umd.js`／`.map`;`npm pack` 115 檔、乾淨目錄(解析守門)`import`／`require` 皆得函式、起服務 `/health` 200、路由 20.
-- 2026-12-04(sc859,預設全套不開有頭／安裝版瀏覽器、不外連):全套 `npm test` 一次(守門掛於 npm script 內全部 node 行程)**333 passing / 8 pending / 0 failing**(pending=`momo.e2e` 4 案＋POSIX 專屬 4 案);守門彙總:攔下 0、瀏覽器啟動僅受管 headless shell 1 次(`api-chromeLaunch` PW-04,net-log 無任何請求)、非本機連線 0;錯誤密碼次數前後皆 0;`momo.e2e` 開關 6 格相符(開啟格以替身驗接線,未啟動真 Chrome);`chromeManager` shutdown 案之變異轉紅;`toolg/gDistRollup.mjs` 重建之 `dist` 與版控內一致;`npm pack` 114 檔、乾淨目錄安裝後匯出與 `/health` 通過.
-- 2026-11-13(pm-sc,改經 w-playwright;含外審修正):非瀏覽器全套 13 檔(前 11 檔＋`unit-chromeLaunch`、`api-chromeLaunch`)修前 **310 passing / 4 pending / 0 failing** → 修後 **333 passing / 4 pending / 0 failing**(+23 新案;`--no-parallel` 與 `--parallel` 皆同;pending 名單同修前,皆 POSIX 專屬);新測試對 HEAD 版 `chromeManager.mjs` 載入即紅(`playwright` 已不可解析,先確認後才跑,未啟動瀏覽器);變異 8/8 轉紅(M1 不經 wpw、M2 拿掉 channel、M3 `ignoreDefaultArgs:true`、M4 不轉絕對路徑、M5 拿掉 `Translate`、M6 非持久啟動、M7 headless 反轉、M8 絕對路徑亦正規化);副本建置之 dist:`require("playwright")` 0、`require("w-playwright")` 1,由 dist 正式入口經替身驗接線通過;R-PW-ONLY 盤點 0 處;錯誤密碼次數全程 0(只啟動 headless shell);`momo.e2e` 只以 `--dry-run` 確認可載入(4 案),**未跑**.
-- 2026-11-12(ds-scr,@hapi/hapi 21.4.13 跟跑調適):非瀏覽器全套(11 檔:`unit-security`、`unit-audit`、`api-security`、`api-audit`、`api-security-g`、`bootRoutes`、`chromeManager`、`chromeRss`、`errClassify`、`keyAlias`、`routeFactory`)修前 **296 passing / 4 pending / 2 failing**(`api-security` R06、`api-audit` A02)→ 修後 **310 passing / 4 pending / 0 failing**(+12 新案;`--no-parallel` 與 `--parallel` 皆同);受影響三檔(`unit-security`、`api-security`、`api-audit`)重跑 5 次皆 141 passing / 3 pending;新案對 HEAD 之 src 跑 11/12 轉紅(其餘 1 案為「Hapi 放行而本套件擋下」之不變行為,前後皆綠);變異 11/11 被抓到(M1 不註冊 `onPreResponse`、M2 一律放行、M3 不記 `app.denied`、M4 只判重複 Host、M5 拿掉 `info.remote`、M6 不限 400、M7 不看 Boom、M8 覆寫已拒絕者、M9 `onRequest` 只判重複 Host、M10 `hostCheck` 關閉仍檢查、M11 白名單放寬);eslint 對改動檔 0 error;`~/.w-screenctl` 不存在(AUD-08)。未跑:`momo.e2e`(有頭視窗＋外網)。
-- 2026-10-26(run02):11 個非瀏覽器測試檔(既有 6 + `unit-security` 43 + `api-security` 54 + `unit-audit` 58 + `api-audit` 34 + `api-security-g` 15)**297 passing / 4 pending**(皆 POSIX 專屬:token 檔 0600 ×2、紀錄檔 0600/0700 ×2);變異 70/70 被抓到(run01 的 29 + run02 的 41;N40 首輪存活,測試夾具強化後被抓到);L5 真 `node g.mjs` + headless Chrome + 唯讀系統級截圖 42/42;rollup 建置 + UMD smoke 通過;`npm pack --dry-run` 26 檔;外審 sol 16 條全屬實並已處理(#8、#9 部分採納).
-- 2026-10-26(run01):`unit-security`(43)+`api-security`(54)+`api-security-g`(10)+既有非瀏覽器測試(97)共 202 passing / 2 pending(POSIX 權限);變異 29/29;L5 22/22;外審 sol 16 條(15 採納修正,1 條範圍外).
-- 未跑:`momo.e2e`(有頭視窗+外網;已改 `auditLog:false`、`node --check` 通過).
+2026-12-24(gs1531,改用 `w-serv-gate`、失敗之狀態碼與固定文字、名額與時限;`dist/`、`docs/` 未重建):
+
+- 全套 `npm test`(平行)**735 passing / 8 pending / 0 failing**;改前 659／8／0,pending 名單逐項相同(`momo.e2e` 4 案＋POSIX 專屬 4 案).
+- 修前紅:現行測試配改前 `src/` 123 項失敗(新模組之測試檔為載入即失敗);標「對照」者 P3、L3、L12、T2、停止後再啟動改前即綠.
+- 變異(改動行之機械變異,抽樣 200／1043):194 被殺、6 存活、0 逾時;存活者 2 個補案後重跑皆被殺,4 個等價.
+- 組合鍵補做放開之實測(受管 headless shell,一次;當時為四個修飾鍵一併送出):頁面級直接送出不認得之組合鍵後按 `a`,`event.ctrlKey` 為 `true`;經本服務送出者為 `false`.
+- 未驗:Linux 真機、真 Chrome(`momo.e2e`)、系統級鍵鼠之實際動作.
+
+2026-12-25(停止程序先停名額、組合鍵逐鍵放開、紀錄之 `path` 不記無法解析之請求目標,含 `@` 之片段改記 `<masked>`):
+
+- 全套 `npm test`(平行)**759 passing / 8 pending / 0 failing**,pending 名單未變(`momo.e2e` 4 案＋POSIX 專屬 4 案).
+- 受影響之 16 檔(不平行)**411 passing / 4 pending / 0 failing**;計時與並行之 5 檔(`api-lanes`、`api-permissions`、`unit-audit`、`unit-genLane`、`unit-splitKeys`)連跑 20 次皆 181 通過、0 失敗.
+- 變異(指定之 37 項,含名額之歸屬、停止之時點、補做放開、路徑之遮蔽):全部轉紅.
+- 組合鍵逐鍵放開以 playwright-core 之鍵盤類別核對(不起瀏覽器,12 種組合):失敗後沒有任何鍵仍按住,頁面沒有收到未按下之鍵之 keyup.
+- 未跑:會起瀏覽器、`g.mjs` 子行程或假執行檔之 `api-chromeLaunch`、`api-security-g`、`api-bkLinux`、`momo.e2e`;現行之逐鍵放開未以真瀏覽器實測.
+
+**附註**:
+
 - 測試接縫:`WScreenctl({ backend })` 可注入系統級後端替身(進階/測試用),`persistToken(file, token, { replace, fsApi })` 可注入檔案系統故障.
 - token 檔:預設 `~/.w-screenctl/token-<port>`(非預設位址為 `token-<位址>-<port>`,每次啟動重生、暫存檔 rename 取代);明指之 `tokenFile` 存在則讀、不存在則新建(`link`,已存在即 EEXIST 拒絕啟動).
 
@@ -65,4 +67,5 @@
 - 真 Chrome 之 `momo.e2e`(預設略過,`WSCREENCTL_E2E_REAL=1` 才跑):開始前錯誤密碼次數須為 0,於守門監看下執行,結束後須仍為 0(帳本 PW-05、PW-06).
 - 破壞性變更(下一版發布說明須寫):套件入口移除具名匯出 `errResponse`,`require('w-screenctl')` 之回傳值即啟動函式(`.default` 不再存在);見 README〈Breaking changes〉.
 - 測試/驗證腳本不得寫真實 `~/.w-screenctl`:跑完以 `ls ~/.w-screenctl` 確認不存在(AUD-08).
-- 行為變更(下一版發布說明須寫,已載 README〈共用函式取代自寫〉):①給了而無效之 `PORT`／`port` 現以 `SCREENCTL_CONFIG` 拒啟(原靜默改用 7000);②逾時訊息 `X timeout Nms`／`evaluate timeout 5s` 改為 `X timeout[Nms]`(`code` 為 `TIMEOUT`);③Linux 後端失敗之 `error` 改固定詞彙(`xdotool failed`／`unavailable`／`timeout`,不含打字內容與引數);④`xdotool type` 之逾時隨字數放寬(`min(300000, 5000 + 30 × 字數)` ms);⑤`errResponse(null)` 之 `error` 由 `'null'` 變 `'unknown error'`.發布 `dist` 須由主控重建(本輪未動 `dist/`).
+- 行為變更(1.0.107 之後之版本,已載 README〈Breaking changes(1.0.107 之後的版本起)〉18 條):失敗之狀態碼與文字、名額與時限、自加路由、`tokenFile`／`auditLogFile` 無效即拒啟等.`dist` 未重建,仍為舊版;`toolg/gDistRollup.mjs` 之 external 未列 `w-serv-gate`,重建時會一併打包(與 `w-mousekey`、`wsemi` 相同),是否列入由主控決定.
+- 先前版本之行為變更(已載 README〈共用函式取代自寫〉):①給了而無效之 `PORT`／`port` 現以 `SCREENCTL_CONFIG` 拒啟(原靜默改用 7000);②逾時訊息 `X timeout Nms`／`evaluate timeout 5s` 改為 `X timeout[Nms]`(`code` 為 `TIMEOUT`);③Linux 後端失敗之 `error` 改固定詞彙(`xdotool failed`／`unavailable`／`timeout`,不含打字內容與引數);④`xdotool type` 之逾時隨字數放寬(`min(300000, 5000 + 30 × 字數)` ms);⑤`errResponse(null)` 之 `error` 由 `'null'` 變 `'unknown error'`.發布 `dist` 須由主控重建(本輪未動 `dist/`).

@@ -24,7 +24,7 @@ An operator for chrome or system in nodejs.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WScreenctl | [opt], [opt.port], [opt.fdUserData], [opt.host], [opt.token], [opt.tokenFile], [opt.enableEvaluate], [opt.enableSystem], [opt.auditLog], [opt.auditLogFile], [opt.auditLogMaxBytes], [opt.auditLogKeep], [opt.allowedOrigins], [opt.backend], [opt.chromeManager], [opt.allowedHosts] | 啟動 w-screenctl 服務，對外提供 REST API 控制作業系統桌面（滑鼠、鍵盤、截圖）與 Chrome 瀏覽器 |
+| WScreenctl | [opt], [opt.port], [opt.fdUserData], [opt.host], [opt.token], [opt.tokenFile], [opt.enableEvaluate], [opt.enableSystem], [opt.auditLog], [opt.auditLogFile], [opt.auditLogMaxBytes], [opt.auditLogKeep], [opt.allowedOrigins], [opt.maxConcurrent], [opt.maxQueue], [opt.queueTimeoutMs], [opt.logDetail], [opt.funLog], [opt.debug], [opt.backend], [opt.chromeManager], [opt.allowedHosts] | 啟動 w-screenctl 服務，對外提供 REST API 控制作業系統桌面（滑鼠、鍵盤、截圖）與 Chrome 瀏覽器 |
 
 <!-- wpt:api:end -->
 
@@ -55,7 +55,7 @@ sudo dnf install xdotool ImageMagick
 
 `/chrome/*` 一律經自有套件 `w-playwright`（`launchChromiumPersistent`）啟動瀏覽器，本套件不直接依賴 `playwright`／`playwright-core`：
 
-1. **安裝即帶入 `playwright-core`**（版本由 `w-playwright` 精確鎖定，實裝版本以 `npm ls playwright-core` 查）。使用端不需、也不應另裝 `playwright` 或 `playwright-core`；實裝版本與 `w-playwright` 內附之預設清單不符（例如以 overrides 換了版本）時，`/chrome/open` 拒絕啟動（`error`：`playwright-core version … does not match the bundled defaults table …`）。
+1. **安裝即帶入 `playwright-core`**（版本由 `w-playwright` 精確鎖定，實裝版本以 `npm ls playwright-core` 查）。使用端不需、也不應另裝 `playwright` 或 `playwright-core`；實裝版本與 `w-playwright` 內附之預設清單不符（例如以 overrides 換了版本）時，`/chrome/open` 拒絕啟動（`error`：`playwright-core version does not match w-playwright`；兩個版本號見伺服端紀錄之原文，須開啟 `logDetail`）。
 2. **須安裝 Google Chrome**：服務本身只以 `channel: 'chrome'` 啟動系統實機 Chrome，**不使用** Playwright 受管之瀏覽器（headless shell、Chromium），執行服務不需下載任何瀏覽器，也不要另以 Playwright 之命令列工具安裝（本套件用不到；依賴樹中他版 Playwright 被提升時還會下載到不同版本）。Chrome 之位置可用 `w-playwright` 之 `findSystemChrome()` 確認（只判檔案存在，不啟動）。
 3. **離線**：執行服務之目標機只需已安裝 Google Chrome，不需 Playwright 之瀏覽器資料夾，亦不需設定 `PLAYWRIGHT_BROWSERS_PATH`。
 4. **跑本套件之測試**（`npm test`）另需 Playwright 受管之 headless shell（`test/api-chromeLaunch.test.mjs` 之真路徑案以之真啟動一次；未安裝時該案 skip）：以 `w-playwright` 取得——`import wpw from 'w-playwright'; await wpw.ensureChromium()`。離線時於可連網之機器以同版 `w-playwright` 執行 `ensureChromium()`，把 Playwright 之瀏覽器資料夾（Windows 預設 `%LOCALAPPDATA%\ms-playwright` 內之 `chromium_headless_shell-<編號>`，編號隨 `playwright-core` 版本而定，以 `ensureChromium()` 實際下載到之資料夾為準）複製至目標機，並以 `PLAYWRIGHT_BROWSERS_PATH` 指向該資料夾（**須在載入 `w-playwright` 之前設定**）。預設之 `npm test` 不開有頭瀏覽器、不啟動安裝版瀏覽器、不連外部網站。唯一需要三者的 `test/momo.e2e.test.mjs`（以有頭之安裝版 Chrome 開外部網站）預設略過（各案 pending 並印原因），只在環境變數 `WSCREENCTL_E2E_REAL=1`（值須恰為 `1`）明示開啟時才跑；請只在無人使用之桌面開啟。
@@ -84,6 +84,32 @@ await server.stop({ timeout: 5000 })
 ```
 
 ## Upgrade Notes
+
+### Breaking changes（1.0.107 之後的版本起）
+
+請求之驗證與失敗之回覆改由自有套件 `w-serv-gate` 負責，並新增同時執行數、等候數與各操作之時限，避免單一呼叫端占用整個服務。20 條路由之方法、路徑、payload 規則與成功之回應不變。
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | 操作失敗皆 HTTP 200 加 `ok: false` | `CHROME_NOT_OPEN` 503、`TIMEOUT` 504、`UNKNOWN` 500 | 依 `ok`、`code` 判斷者不必改；`curl -f`、axios 等對非 2xx 中止者，改為先讀本文再判斷 |
+| 2 | `UNKNOWN` 之 `error` 為例外原文；`CHROME_NOT_OPEN` 之 `error` 為 `chrome closed`（停止中為 `shutdown_in_progress`）或 Playwright 原文；Playwright 自己之逾時為原文 | `UNKNOWN` 為固定文字（見[響應契約](#響應契約)之〈`error` 之固定文字〉），`/chrome/evaluate` 之腳本錯誤仍為原文；`CHROME_NOT_OPEN` 一律 `chrome is not open`；Playwright 自己之逾時為 `the operation timed out` | 不要比對原文；原因看伺服端紀錄：`--log-detail`、`logDetail` 或 `funLog` |
+| 3 | 導頁失敗之 `error`、`gotoError` 為 `page.goto: net::ERR_… at <網址> …` | `navigation failed: net::ERR_…` | 比對 `net::ERR_…` 者仍可用；要網址者用自己送出之值 |
+| 4 | `GET /chrome` 之 `lastError` 帶原文 | 固定文字 | 同第 2 條 |
+| 5 | `error` 含 `timeout` 字樣即 `TIMEOUT`，含 `Target … closed` 即 `CHROME_NOT_OPEN` | 依錯誤之種類判定 | 不必改；原本誤得 `after_1s` 而重試者，現得 `never` |
+| 6 | 不認得之鍵名為 200 `UNKNOWN` | 400 `VALIDATION`，`error` 為 `"keys" has an unknown key name` | 修正鍵名 |
+| 7 | 401、403（Host 不允許或重複、Origin 不允許）之 `error` 為長句 | `unauthorized`、`forbidden host`、`forbidden origin`，狀態碼與 `code` 不變 | 改比對 `code` |
+| 8 | 404、壞 JSON、損壞之壓縮本體、Cookie 標頭格式不合（400，不論有無 token）、本體收取逾時（408）、本體過大、內容型別不支援、結果無法序列化為 `{ statusCode, error, message }`；本體一直不送完者連線不中斷 | `{ ok, error, code, retry }`；本體未在時限內送完者由伺服器中斷連線，操作紀錄為 499、`BODY_TIMEOUT`；`allowedOrigins` 所列來源對未註冊路徑之預檢，404 亦帶 `access-control-allow-origin` | 讀 `message`、`statusCode` 者改讀 `error`、`code` 與 HTTP 狀態碼；送出本體中途停頓者重送整個請求 |
+| 9 | 同類操作可同時執行，數量不限 | 輸入依序執行；其他至多 10 個；每類至多 50 個等候、等候至多 60 秒，超過回 503 `BUSY`、`QUEUE_TIMEOUT` | 遇 `after_1s` 者稍後重試；需要者調整 `maxConcurrent`、`maxQueue`、`queueTimeoutMs`，見[同時執行與等候](#同時執行與等候) |
+| 10 | 操作沒有整體時限 | 各有時限，到期 504；拖曳與組合鍵先補做放開才回覆 | 逾時之輸入可能已部分生效，重送前先截圖確認；超長文字分次送出 |
+| 11 | 等候中離開之請求仍會執行 | 不執行，操作紀錄為 `ABORTED` | 要確保執行者不要提早中斷連線 |
+| 12 | 主控台為 `[<路由名>] failed: <原文>` | `[w-screenctl] request failed {…}`，不含原文 | 以文字過濾紀錄者同改 |
+| 13 | 操作紀錄之失敗為 `status: 200`；由 hapi 直接回覆之失敗（壞 JSON、損壞之壓縮本體、Cookie 標頭格式不合、本體收取逾時、本體過大、內容型別不支援、結果無法序列化）、本體一直不送完者與以 chunked 送出之本體過大者沒有 `code`；`ms` 只有執行時間；執行中離開者為處理結果之狀態碼 | 實際狀態碼；皆有 `code`，以 chunked 送出之本體過大者為 `ABORTED`（請求端所見仍為連線中斷）；`ms` 含等候；離開者與本體沒有送完者為 499 | 以 `status` 篩選失敗者改用 `ok` |
+| 14 | 可在回傳之 `server` 上以 `server.route` 自加路由；`server.inject()` 之 `res.result` 為物件 | 得 403 `UNDECLARED`；`res.result` 為字串 | 改用 `server.app.gate.route({ …, gate: 'public' })` 或 `gate: 'login'`；改用 `JSON.parse(res.payload)` |
+| 15 | 綁非迴路位址且未設 `allowedHosts` 時，格式不合之 Host 為 400 | 403 `FORBIDDEN_HOST` 並記錄 | 不必改 |
+| 16 | 請求目標沒有路徑者為 `VALIDATION`、`invalid request target: must include a path` | `BAD_REQUEST`、`bad request`；`OPTIONS *` 與無法解析之請求目標同此並記錄，紀錄之 `path` 分別為 `*`、`<invalid>` | 以 `code` 判斷者同改 |
+| 17 | 請求行為完整網址而其主機與 `Host` 不同者照常執行；IPv6 之 `Host` 只收 `[::1]` 與 `allowedHosts` 所列之寫法 | 403 `FORBIDDEN_HOST`；同一 IPv6 位址之其他寫法亦收 | 經代理者確認兩者相同 |
+| 18 | 選項 `tokenFile`、`auditLogFile`（含命令列）給非字串、空字串、純空白、含 NUL 者多半靜默改用預設檔 | 拒絕啟動，`SCREENCTL_CONFIG` | 要用預設者不給，或給 `undefined`、`null` |
+| 19 | 收到停止訊號或呼叫 `gracefulShutdown()` 後，關閉 Chrome 期間仍會執行新送來之操作；只有 `POST /chrome/open` 被拒，`code` 為 `CHROME_NOT_OPEN` | 等候者與其後送來之操作（含 `POST /chrome/open`）立即得 503 `STOPPING`，均不執行；`GET /health`、`GET /chrome` 照常回覆 | 於服務重新啟動後再送 |
 
 ### Breaking changes（1.0.105 之後的版本起）
 
@@ -228,9 +254,20 @@ Windows PowerShell 取 token：`$TOKEN = (Get-Content "$HOME\.w-screenctl\token-
 ```js
 import WScreenctl from 'w-screenctl'
 
-const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
+const token = process.env.MY_TOKEN
+if (!token) throw new Error('MY_TOKEN is not set')
+
+const server = await WScreenctl({ port: 7000, token })
 // 啟動後印出: running at http://127.0.0.1:7000 (platform=...)
-// 未給 token：自動產生並寫入 ~/.w-screenctl/token-7000；綁非迴路位址又未給 token：丟出 Error（code 'SCREENCTL_CONFIG'）拒絕啟動
+```
+
+`token` 為 `undefined`、`null`、空字串者視為未給，改看環境變數 `SCREENCTL_TOKEN`、token 檔，都沒有才自動產生並寫入 `~/.w-screenctl/token-7000`；綁非迴路位址又都沒有者丟出 Error（code 為 `SCREENCTL_CONFIG`）拒絕啟動。本服務沒有「不驗證」之狀態：變數沒設好而照樣啟動時，結果是呼叫端拿自己之 token 得到 401，故上例先檢查變數有值。
+
+要在同一個 `server` 上自加路由，須以 `server.app.gate.route` 加入並宣告誰能使用；直接以 `server.route` 加入者一律回 403 `UNDECLARED`：
+
+```js
+server.app.gate.route({ method: 'GET', path: '/mine', gate: 'login', handler: () => ({ ok: true }) }) // 須 token；'public' 為免 token
+server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, gate }, …]
 ```
 
 套件只匯出啟動函式本身。CommonJS 直接取用即可（回傳值就是函式）：`const WScreenctl = require('w-screenctl')`。
@@ -242,13 +279,14 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 | 旗標 | 對應選項 | 說明 |
 |---|---|---|
 | `--host <addr>` | `host` | 監聽位址；非迴路位址須已有 token |
-| `--token-file <path>` | `tokenFile` | 檔案存在則讀其內容為 token；不存在則自動產生並寫入該檔 |
+| `--token-file <path>` | `tokenFile` | 檔案存在則讀其內容為 token；不存在則自動產生並寫入該檔；給空字串即拒絕啟動 |
 | `--evaluate` | `enableEvaluate` | 開啟 `POST /chrome/evaluate` |
 | `--allow-origin <origin>` | `allowedOrigins` | 放行跨站 Origin，可重複 |
 | `--allow-host <name>` | `allowedHosts` | 額外接受之 Host 名稱，可重複 |
 | `--no-system` | `enableSystem: false` | 關閉系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`），改回 403 `SYSTEM_DISABLED` 並記錄 |
 | `--no-audit-log` | `auditLog: false` | 不寫操作紀錄（啟動時印警告） |
-| `--audit-log-file <path>` | `auditLogFile` | 操作紀錄檔位置 |
+| `--audit-log-file <path>` | `auditLogFile` | 操作紀錄檔位置；給空字串即拒絕啟動 |
+| `--log-detail` | `logDetail: true` | 伺服端紀錄輸出失敗之例外原文；可能含網址、頁面文字與輸入之文字（可能是密碼），只在排查問題時開啟 |
 | `-h`、`--help` | | 顯示用法 |
 
 開機自動啟動見 [自動啟動 / 部署](#自動啟動--部署)。
@@ -261,28 +299,37 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 | Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次開啟 Chrome 時自動建立） | 環境變數 > 選項（既有行為）。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已給時不檢查選項 |
 | 監聽位址 | `host` | `SCREENCTL_HOST` | `127.0.0.1` | 選項 > 環境變數 |
 | Bearer token | `token` | `SCREENCTL_TOKEN` | 自動產生（僅迴路位址） | 選項 > 環境變數 > token 檔 > 自動產生 |
-| token 檔 | `tokenFile` | `SCREENCTL_TOKEN_FILE` | `~/.w-screenctl/token-<port>` | 選項 > 環境變數 |
+| token 檔 | `tokenFile` | `SCREENCTL_TOKEN_FILE` | `~/.w-screenctl/token-<port>` | 選項 > 環境變數。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已由 `token` 或 `SCREENCTL_TOKEN` 給 token 時不使用也不檢查 |
 | 開啟 `/chrome/evaluate` | `enableEvaluate` | `SCREENCTL_ENABLE_EVALUATE`（`1`/`true`/`yes`/`on`） | 關 | 選項 > 環境變數 |
 | 系統級端點（滑鼠、鍵盤、桌面截圖） | `enableSystem` | `SCREENCTL_ENABLE_SYSTEM`（`0`/`false`/`no`/`off` 關閉） | 開 | 選項 > 環境變數 |
 | 操作紀錄 | `auditLog` | `SCREENCTL_AUDIT_LOG`（`0`/`false`/`no`/`off` 關閉） | 開 | 選項 > 環境變數 |
-| 操作紀錄檔 | `auditLogFile` | `SCREENCTL_AUDIT_LOG_FILE` | `~/.w-screenctl/audit-<port>.jsonl` | 選項 > 環境變數 |
+| 操作紀錄檔 | `auditLogFile` | `SCREENCTL_AUDIT_LOG_FILE` | `~/.w-screenctl/audit-<port>.jsonl` | 選項 > 環境變數。無效時之處置同 `tokenFile`，不論 `auditLog` 是否關閉都檢查 |
 | 單檔上限（位元組） | `auditLogMaxBytes` | `SCREENCTL_AUDIT_LOG_MAX_BYTES` | `5242880`（5 MiB；範圍 1024～1073741824） | 選項 > 環境變數 |
 | 輪替保留份數 | `auditLogKeep` | `SCREENCTL_AUDIT_LOG_KEEP` | `5`（範圍 0～100） | 選項 > 環境變數 |
-
-> 開關類設定（`enableEvaluate`、`enableSystem`、`auditLog`）只接受布林、`0`／`1`，或 `1/true/yes/on`、`0/false/no/off` 字串；其他型別或值（如 `2`、`[]`、`"maybe"`）**拒絕啟動**，不會被默默當成預設值。選項為 `undefined`／`null`／空白字串時視為「未給」，改看環境變數、再看預設（`fdUserData` 例外：空白字串為無效，見上表）。`auditLogFile` 給非字串同樣拒絕啟動。
 | 跨站 Origin 白名單 | `allowedOrigins`（陣列或逗號字串） | `SCREENCTL_ALLOWED_ORIGINS` | 空（全拒） | 選項 > 環境變數 |
 | 額外 Host 名稱 | `allowedHosts`（陣列或逗號字串） | `SCREENCTL_ALLOWED_HOSTS` | 空 | 選項 > 環境變數 |
+| 同時執行數 | `maxConcurrent` | — | `10`（1～4294967295） | 只用於頁面截圖、導頁、evaluate 合計，見[同時執行與等候](#同時執行與等候) |
+| 每類之等候數 | `maxQueue` | — | `50`（0～4294967295；0 為不等候） | 同上 |
+| 等候時限（毫秒） | `queueTimeoutMs` | — | `60000`（1～2147483647） | 同上 |
+| 伺服端紀錄含例外原文 | `logDetail` | — | `false` | 旗標 `--log-detail`。原文可能含網址、頁面文字與輸入之文字（可能是密碼） |
+| 伺服端紀錄之輸出函數 | `funLog` | — | 寫主控台 | `(label, safe, detail) => {}`：`safe` 為不含原文之摘要、`detail` 為例外原文；給了即不寫主控台 |
+
+> 表末五項（`maxConcurrent` 起）給了而無效時改用預設，不拒絕啟動；`debug: true` 時各提示一次（不含所給之值）。
+
+> 開關類設定（`enableEvaluate`、`enableSystem`、`auditLog`）只接受布林、`0`／`1`，或 `1/true/yes/on`、`0/false/no/off` 字串；其他型別或值（如 `2`、`[]`、`"maybe"`）**拒絕啟動**，不會被默默當成預設值。選項為 `undefined`／`null`／空白字串時視為「未給」，改看環境變數、再看預設（`fdUserData`、`tokenFile`、`auditLogFile` 例外：空白字串為無效，拒絕啟動，見上表）。
 
 ### 安全預設
 
 | 面向 | 預設行為 |
 |---|---|
 | 監聽 | 只綁 `127.0.0.1`。綁其他位址（`0.0.0.0`、區網 IP…）而**沒有 token** → 拒絕啟動並印出原因；有 token 仍會印出警告（token 以明文走 HTTP） |
-| 認證 | 除 `GET /health` 外一律 `Authorization: Bearer <token>`，以定時比較（`crypto.timingSafeEqual`）驗證；缺、錯皆 `401`。**沒有任何值或旗標可停用驗證**（`token: false`、空字串都視為「未給」） |
-| 跨站 | 不輸出任何 CORS 標頭；請求帶 `Origin`（瀏覽器跨站請求與預檢）預設 `403`；`Host` 標頭須為 `localhost`／`127.0.0.1`／`[::1]`（擋 DNS rebinding），否則 `403`。`/health` 亦受這兩項檢查。標頭解析從嚴：重複的 `Host`／`Authorization` 標頭、以 NBSP 等非 HTTP 空白包夾的值一律拒絕 |
+| 認證 | 除 `GET /health` 外一律 `Authorization: Bearer <token>`，由自有套件 `w-serv-gate` 以定時比較驗證；缺、錯皆 `401`。**沒有任何值或旗標可停用驗證**（`token: false`、空字串都視為「未給」） |
+| 跨站 | 不輸出任何 CORS 標頭；請求帶 `Origin`（瀏覽器跨站請求與預檢）預設 `403`；`Host` 標頭須為 `localhost`／`127.0.0.1`／`[::1]`（擋 DNS rebinding；IPv6 位址之各種寫法視為同一個），否則 `403`；請求行為完整網址者，其主機須與 `Host` 相同。`/health` 亦受這兩項檢查。標頭解析從嚴：重複的 `Host`／`Authorization` 標頭、以 NBSP 等非 HTTP 空白包夾的值一律拒絕 |
 | 高權限端點 | `POST /chrome/evaluate`（任意 JS）預設 `403 EVALUATE_DISABLED`，須顯式開啟。系統級 `/keyboard/*`、`/mouse/*`、`/screenshot` 為本套件主要用途，預設開啟，但受 token 保護；只需操控 Chrome 時可用 `enableSystem: false`／`--no-system` 整批關閉（`403 SYSTEM_DISABLED`） |
 | 操作紀錄 | 預設開啟：每次控制動作與每次被拒絕之請求各記一行（時間、端點、來源 IP、狀態碼、耗時、不含機敏內容之參數摘要）；token、輸入文字、script 全文一律不記，詳見[操作紀錄](#操作紀錄audit-log) |
-| log | 不印 token 全文，只印來源與 token 檔路徑；啟動時印出目前啟用之能力 |
+| log | 不印 token 全文，只印來源與 token 檔路徑；啟動時印出目前啟用之能力。失敗之紀錄預設只有種類、狀態碼與路由，不含例外原文（`logDetail`、`funLog` 才取得到） |
+| 失敗之回應 | `error` 一律為固定文字，不帶例外原文（`/chrome/evaluate` 之腳本自己之錯誤除外），見[響應契約](#響應契約) |
+| 占用 | 各類操作有同時執行數、等候數與時限，避免單一呼叫端占用整個服務，見[同時執行與等候](#同時執行與等候) |
 
 **為什麼只綁本機仍要 token**：不設認證時，使用者瀏覽的任何網頁都能對 `http://127.0.0.1:7000` 送請求（跨站偽造），DNS rebinding 亦可繞過同源限制；token 是唯一不靠瀏覽器行為的防線，`Host`／`Origin` 檢查則是縱深防禦。
 
@@ -297,20 +344,21 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 
 **驗證失敗之回應**（皆為 `{ ok:false, error, code, retry:'never' }`）：
 
-| HTTP | `code` | 觸發 |
-|---|---|---|
-| 400 | `VALIDATION` | 請求目標不含路徑（在 `Host`、`Origin` 檢查之後判定，不論有無 token） |
-| 401 | `UNAUTHORIZED` | 缺 `Authorization`、方案不是 Bearer、token 錯（附 `WWW-Authenticate: Bearer`） |
-| 403 | `FORBIDDEN_HOST` | `Host` 標頭不在白名單 |
-| 403 | `FORBIDDEN_ORIGIN` | 請求帶 `Origin` 且不在 `allowedOrigins` |
-| 403 | `EVALUATE_DISABLED` | 呼叫 `/chrome/evaluate` 但未開啟（需先通過 token 驗證） |
-| 403 | `SYSTEM_DISABLED` | 呼叫系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`）但已以 `enableSystem: false` 關閉（需先通過 token 驗證） |
+| HTTP | `code` | `error` | 觸發 |
+|---|---|---|---|
+| 400 | `BAD_REQUEST` | `bad request` | 請求目標不含路徑（含 `OPTIONS *`）、無法解析，或路徑參數無法解碼（在 `Host`、`Origin` 檢查之後判定，不論有無 token） |
+| 401 | `UNAUTHORIZED` | `unauthorized` | 缺 `Authorization`、方案不是 Bearer、token 錯（附 `WWW-Authenticate: Bearer`） |
+| 403 | `FORBIDDEN_HOST` | `forbidden host` | `Host` 標頭不在白名單、重複、格式不合，或與請求行之主機不同 |
+| 403 | `FORBIDDEN_ORIGIN` | `forbidden origin` | 請求帶 `Origin` 且不在 `allowedOrigins` |
+| 403 | `EVALUATE_DISABLED` | `forbidden: /chrome/evaluate is disabled; …`（附開啟之方法） | 呼叫 `/chrome/evaluate` 但未開啟（需先通過 token 驗證） |
+| 403 | `SYSTEM_DISABLED` | `forbidden: system-level mouse/keyboard/screenshot endpoints are disabled; …`（附開啟之方法） | 呼叫系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`）但已以 `enableSystem: false` 關閉（需先通過 token 驗證） |
+| 403 | `UNDECLARED`、`FORBIDDEN` | `forbidden` | 只見於自加之路由：沒有以 `server.app.gate.route` 宣告者；宣告了不認得之權限名稱者 |
 
-**綁非迴路位址（不建議）**：token 以明文走 HTTP，且 `Host` 不檢查（除非設 `allowedHosts`；惟 `@hapi/hapi` 21.4.13 起對格式不合 RFC 9112 之 `Host` 本身即回 `400`，與此檢查無關）。請改用 SSH 通道或 TLS 反向代理，並以防火牆限制來源。能呼叫者等同取得主機之鍵鼠與 Chrome 控制權（含 `file://` 讀取與有頭 Chrome 之任意操作），請視 token 為主機密碼。
+**綁非迴路位址（不建議）**：token 以明文走 HTTP，且不限 `Host` 之名稱（除非設 `allowedHosts`；格式不合或重複之 `Host` 一律 `403` 並記錄）。請改用 SSH 通道或 TLS 反向代理，並以防火牆限制來源。能呼叫者等同取得主機之鍵鼠與 Chrome 控制權（含 `file://` 讀取與有頭 Chrome 之任意操作），請視 token 為主機密碼。
 
 ### 操作紀錄（audit log）
 
-預設開啟。每次經 HTTP 的**控制動作**（系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`，與 `/chrome/*` 含 open／navigate／evaluate／screenshot／頁面級滑鼠鍵盤／`GET /chrome`／`DELETE /chrome`）與每次**被拒絕的請求**（400／401／403：請求目標不含路徑、缺或錯 token、`Origin`／`Host` 被擋、evaluate 未開、系統級已關閉）各記一行 JSON（JSONL）。**不記**：公開的 `GET /health` 成功、未註冊路徑的 404、預檢成功。
+預設開啟。每次經 HTTP 的**控制動作**（系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`，與 `/chrome/*` 含 open／navigate／evaluate／screenshot／頁面級滑鼠鍵盤／`GET /chrome`／`DELETE /chrome`）與每次**被拒絕的請求**（400／401／403：請求目標不含路徑或無法解析〔`BAD_REQUEST`〕、缺或錯 token、`Origin`／`Host` 被擋、evaluate 未開、系統級已關閉）各記一行 JSON（JSONL）。**不記**：公開的 `GET /health` 成功、未註冊路徑的 404、預檢成功。
 
 ```jsonl
 {"ts":"2026-10-26T06:30:01.123Z","method":"POST","path":"/mouse/click","ip":"127.0.0.1","status":200,"ms":14,"ok":true,"params":{"x":960,"y":540,"button":1}}
@@ -324,12 +372,13 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 | 欄位 | 說明 |
 |---|---|
 | `ts` | 請求到達時間（ISO 8601，UTC） |
-| `method`／`path` | HTTP 方法與路徑（不含查詢字串；超長截斷 200 字元；請求目標不含路徑者為空字串） |
+| `method`／`path` | HTTP 方法與路徑（不含查詢字串與片段；超長截斷 200 字元；未註冊之路徑，過長之片段以 `<long>` 取代，含 `@` 之片段以 `<masked>` 取代）。請求目標不含路徑者為空字串，`OPTIONS *` 為 `*`，其他不以 `/` 開頭者（如無法解析之網址）一律為 `<invalid>`，不記原文 |
 | `ip` | 連線的來源位址（請求一開始即取下之 socket 位址，客戶端中途斷線仍有；**不採信** `X-Forwarded-For` 等可偽造標頭；IPv4-mapped 位址正規化為 IPv4） |
-| `status`／`ms` | HTTP 狀態碼與處理耗時（毫秒）；客戶端中途斷線時動作照常完成並照記（`status` 為伺服器端產生之回應碼） |
-| `ok`／`code` | 回應本體的 `ok`（本體沒有 `ok` 者，如 `GET /chrome` 的狀態快照，以 HTTP 狀態推導）與穩定代碼（如 `CHROME_NOT_OPEN`、`VALIDATION`；只收全大寫底線格式）；HTTP 200 而 `ok:false` 代表動作被受理但失敗。不記錯誤訊息全文 |
-| `denied` | 僅被閘門拒絕時出現：`UNAUTHORIZED`、`FORBIDDEN_HOST`、`FORBIDDEN_ORIGIN`、`EVALUATE_DISABLED`、`SYSTEM_DISABLED`、`VALIDATION`（請求目標不含路徑；payload 驗證失敗者只有 `code`，沒有本欄） |
-| `origin`／`host` | 僅 `FORBIDDEN_ORIGIN`／`FORBIDDEN_HOST` 時附上，便於追查：只記通過語法檢查之值（`origin` 只留 `scheme://host[:port]`，去除帳密、路徑、查詢字串；`host` 為 `host[:port]`），其餘記 `<invalid>` |
+| `status` | HTTP 狀態碼（見[響應契約](#響應契約)）。**499 為沒有送出回覆**：請求端中途離開、以 chunked 送出之本體過大（以上 `code` 為 `ABORTED`，或為操作自己之結果），或本體未在時限內送完而由伺服器中斷連線（`code` 為 `BODY_TIMEOUT`） |
+| `ms` | 自請求到達至處理結束之耗時（毫秒），**含等候名額之時間** |
+| `ok`／`code` | 操作是否成功與穩定代碼（同回應之 `code`）。執行中請求端離開者，動作照常做完，兩欄為操作自己之結果；等候中離開者不執行，為 `ok: false`、`ABORTED`。要篩選失敗者用 `ok`，不用 `status`。不記錯誤訊息全文 |
+| `denied` | 僅被拒絕於操作之前者出現：`UNAUTHORIZED`、`FORBIDDEN_HOST`、`FORBIDDEN_ORIGIN`、`EVALUATE_DISABLED`、`SYSTEM_DISABLED`、`UNDECLARED`、`FORBIDDEN`、`BAD_REQUEST`（只限對到路由之前即被拒者：請求目標不含路徑、無法解析，或路徑參數無法解碼；本體格式不合、payload 驗證失敗者只有 `code`，沒有本欄） |
+| `origin`／`host` | 僅 `FORBIDDEN_ORIGIN`／`FORBIDDEN_HOST` 時附上，便於追查（請求行之主機與 `Host` 不同者亦為 `FORBIDDEN_HOST`，此時 `host` 為標頭之值）：只記通過語法檢查之值（`origin` 只留 `scheme://host[:port]`，去除帳密、路徑、查詢字串；`host` 為 `host[:port]`），其餘記 `<invalid>` |
 | `params` | 參數摘要（下表）；被拒絕、或驗證失敗（400）的請求不附 |
 
 **參數摘要只含不敏感的欄位**（由白名單複製，不展開 payload）：
@@ -350,7 +399,7 @@ const server = await WScreenctl({ port: 7000, token: process.env.MY_TOKEN })
 
 **一律不記**：token 與 `Authorization` 標頭、請求本體、輸入文字、script 全文、網址的查詢字串／片段／帳密（任何協定，含 `about://user:pw@…`）、`userData` 路徑、回應內容（例如截圖）。新增路由而未登錄摘要時，預設不記任何參數。
 
-**額外的防線**：寫檔前會自整行清除「目前的 token 全文」（含 JSON 跳脫形式，記為 `<redacted>`），不論它經由哪個載體進到紀錄項（例如被誤放進路徑）。已註冊路由記路由樣板；**未註冊路徑**的路徑文字是呼叫端可控字串，超過 24 字元的片段記為 `<long>`，整體截斷 200 字元。
+**額外的防線**：寫檔前會自整行清除「目前的 token 全文」（含 JSON 跳脫形式，記為 `<redacted>`），不論它經由哪個載體進到紀錄項（例如被誤放進路徑）。已註冊路由記路由樣板；**未註冊路徑**的路徑文字是呼叫端可控字串，超過 24 字元的片段記為 `<long>`，含 `@` 的片段（可能是帳密）記為 `<masked>`，整體截斷 200 字元。
 
 **位置、權限、大小**
 
@@ -387,37 +436,95 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 { "ok": true, ...payload }
 ```
 
-**失敗**（內部錯誤、超時、chrome 狀態不對、Joi 驗證錯）：
+**失敗**（一律帶對應之 HTTP 狀態碼）：
 ```json
 { "ok": false, "error": "<message>", "code": "<stable_code>", "retry": "<hint>" }
 ```
+
+唯一例外：`/chrome/open` 已開啟 Chrome 而導頁失敗者仍為 200，由 `gotoOk`、`gotoError` 告知。
 
 `retry` 對照：
 | `retry` | 意義 |
 |---|---|
 | `never` | 環境問題或永久性錯誤，重試也沒用 |
-| `after_1s` | 超時類錯誤，1 秒後可重試 |
+| `after_1s` | 逾時、名額已滿、等候逾時、停止中：1 秒後可重試。逾時之輸入可能已部分生效，重送前先確認 |
 | `after_recovery` | chrome 處於 `closed` 狀態（含異常死亡），需先 `POST /chrome/open` 恢復 |
 
 `code` 是穩定的程式判斷 key（caller 寫分支用，比 message 字串穩）：
-| `code` | 觸發情境 |
+| `code` | HTTP | `retry` | 觸發情境 |
+|---|---|---|---|
+| `VALIDATION` | 400 | `never` | Joi schema 拒絕 payload，或不認得之鍵名 |
+| `BAD_REQUEST` | 400 | `never` | 本體不是合法之 JSON、壓縮本體損壞、請求目標不含路徑或無法解析、路徑參數無法解碼，或 Cookie 標頭格式不合（不論有無 token） |
+| `UNAUTHORIZED` | 401 | `never` | 缺 / 錯 Bearer token |
+| `FORBIDDEN_HOST` | 403 | `never` | `Host` 標頭不在白名單、重複、格式不合，或與請求行之主機不同；疑似 DNS rebinding |
+| `FORBIDDEN_ORIGIN` | 403 | `never` | 請求帶 `Origin` 且不在 `allowedOrigins`，即跨站請求 |
+| `EVALUATE_DISABLED` | 403 | `never` | `/chrome/evaluate` 未開啟 |
+| `SYSTEM_DISABLED` | 403 | `never` | 系統級端點已關閉 |
+| `UNDECLARED`、`FORBIDDEN` | 403 | `never` | 自加之路由沒有宣告；宣告了不認得之權限名稱 |
+| `NOT_FOUND` | 404 | `never` | 沒有此路徑，或方法不合 |
+| `BODY_TIMEOUT` | 408 | `never` | 本體沒有在時限內送完；只有其餘部分隨後到齊者才收得到此回應，否則為連線中斷 |
+| `BODY_TOO_LARGE` | 413 | `never` | 本體超過 10 MB；以 chunked 送出者為連線中斷 |
+| `BAD_MEDIA_TYPE` | 415 | `never` | 不支援之 `Content-Type` |
+| `UNKNOWN` | 500 | `never` | 其餘操作失敗；`/chrome/evaluate` 之腳本自己之錯誤 |
+| `BAD_RESPONSE` | 500 | `never` | 結果無法轉為 JSON（如腳本回傳 BigInt） |
+| `HANDLER_ERROR` | 500 | `never` | 不經名額之路由（`GET /chrome`、`GET /health`、自加之路由）之處理函數拋出錯誤 |
+| `CHROME_NOT_OPEN` | 503 | `after_recovery` | chrome 不是 open（含 caller 操作期間 chromium 死亡） |
+| `BUSY` | 503 | `after_1s` | 等候者已滿，未執行 |
+| `QUEUE_TIMEOUT` | 503 | `after_1s` | 等候逾時，未執行 |
+| `STOPPING` | 503 | `after_1s` | 服務停止中，未執行 |
+| `TIMEOUT` | 504 | `after_1s` | 操作逾時。依錯誤之種類判定，網址、鍵名、輸入文字或頁面文字含 timeout 字樣者不算 |
+
+`ABORTED` 只見於[操作紀錄](#操作紀錄audit-log)：請求端已離開，沒有回覆。
+
+**`error` 之固定文字**（操作失敗者；不帶例外原文，原文只進伺服端紀錄，見 `logDetail`、`funLog`）：
+
+| `code` | `error` |
 |---|---|
-| `UNAUTHORIZED` | 缺 / 錯 Bearer token（HTTP 401） |
-| `FORBIDDEN_HOST` | `Host` 標頭不在白名單，疑似 DNS rebinding（HTTP 403） |
-| `FORBIDDEN_ORIGIN` | 請求帶 `Origin` 且不在 `allowedOrigins`，即跨站請求（HTTP 403） |
-| `EVALUATE_DISABLED` | `/chrome/evaluate` 未開啟（HTTP 403） |
-| `SYSTEM_DISABLED` | 系統級端點已關閉（HTTP 403） |
-| `VALIDATION` | Joi schema 拒絕 payload，或請求目標不含路徑（HTTP 400） |
-| `CHROME_NOT_OPEN` | chrome 不是 open（含 caller 操作期間 chromium 死亡） |
-| `TIMEOUT` | 錯誤帶 `code: 'TIMEOUT'`（本套件之 launch / goto / evaluate / close 逾時，及 Linux 後端 `<程式> timeout`），或訊息含 timeout 字樣（其他來源，如 Playwright 自己之逾時） |
-| `UNKNOWN` | 都不命中 → fallback never |
+| `CHROME_NOT_OPEN` | `chrome is not open` |
+| `TIMEOUT` | 本套件之時限：`<名稱> timeout[<N>ms]`（如 `evaluate timeout[5000ms]`、`chrome/mouse/drag timeout[10000ms]`、`launchPersistentContext timeout[20000ms]`）；`browser launch timed out`；Linux 後端 `xdotool timeout`、`import timeout`；其餘 `the operation timed out` |
+| `VALIDATION` | 鍵名不認得：`"keys" has an unknown key name`；其餘為 Joi 之訊息（只含欄位名與規則） |
+| `UNKNOWN` | 導頁：`navigation failed: net::ERR_…`；啟動 Chrome：`browser launch failed`、`browser launch hook failed`、`unsupported environment: PWDEBUG`、`unsupported environment: SELENIUM_REMOTE_URL`、`logon guard: …, launch refused`、`playwright-core version does not match w-playwright`、`cannot create user data folder`；Linux 後端：`xdotool failed`、`xdotool unavailable`、`import failed`、`import unavailable`；其餘 `the operation failed` |
+| `UNKNOWN`（`/chrome/evaluate`） | 腳本自己之錯誤為其原文 |
+| `BUSY`／`QUEUE_TIMEOUT`／`STOPPING` | `too many operations are waiting`／`the operation did not start in time`／`the server is stopping` |
 
 **Joi 驗證錯誤**（payload 型別 / 欄位 / 範圍錯）→ HTTP 400 + 統一格式：
 ```json
 { "ok": false, "error": "\"x\" must be a number", "code": "VALIDATION", "retry": "never" }
 ```
 
-caller 可寫一個 generic retry helper：看 HTTP status、ok、code、retry，四層判斷下一步動作。
+caller 可寫一個 generic retry helper：看 HTTP status、ok、code、retry，四層判斷下一步動作。HTTP 用戶端預設對非 2xx 中止者（如 `curl -f`、axios），須改為先讀本文。
+
+### 同時執行與等候
+
+操作分五類，各有自己之名額、互不影響；同類之內先到先執行，避免單一呼叫端占用整個服務：
+
+| 類別 | 端點 | 同時執行數 |
+|---|---|---|
+| Chrome 開關 | `POST /chrome/open`、`DELETE /chrome` | 1 |
+| 頁面輸入 | `/chrome/mouse/*`、`/chrome/keyboard/*` | 1：同一頁只有一組滑鼠與鍵盤，拖曳等多步操作不會被另一個操作插入 |
+| 頁面其他 | `/chrome/screenshot`、`/chrome/navigate`、`/chrome/evaluate` | `maxConcurrent`，預設 10 |
+| 系統級輸入 | `/mouse/*`、`/keyboard/*` | 1：整台機器只有一組滑鼠與鍵盤 |
+| 系統截圖 | `/screenshot` | 1 |
+
+- 沒有名額者等候：每類至多 `maxQueue`（預設 50）個，已滿即回 503 `BUSY`；等候至多 `queueTimeoutMs`（預設 60000 毫秒），逾時回 503 `QUEUE_TIMEOUT`。兩者皆未執行，可放心重送。
+- 等候中請求端中斷連線者不再執行。執行中中斷者照常做完，結果記於[操作紀錄](#操作紀錄audit-log)。
+- 服務停止時，等候者立即得 503 `STOPPING`。其後送來之操作：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 期間得 503 `STOPPING`；伺服器停止接收連線之後（含直接呼叫 `server.stop()` 者）為連線被拒。以上均未執行。執行中者：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 後至多再等 10 秒，逾時者連線中斷；直接呼叫 `server.stop()` 者依其 `timeout`。
+- `GET /health`、`GET /chrome` 不需名額。名額屬於各個伺服器實例；同一台機器起多個實例時，系統級輸入仍可能互相插入。
+
+**時限**（自開始執行起算，不含等候；固定值）：
+
+| 端點 | 時限 |
+|---|---|
+| `POST /chrome/open`、`DELETE /chrome` | 120 秒 |
+| `/chrome/navigate` | 20 秒（導頁本身 15 秒，先到期） |
+| `/chrome/evaluate` | 10 秒（腳本 5 秒，先到期） |
+| `/chrome/screenshot`、`/chrome/mouse/*`、`/chrome/keyboard/key` | 10 秒 |
+| `/chrome/keyboard/type` | 10 秒，每字另加 30 毫秒，至多 300 秒 |
+| `/screenshot`、`/mouse/*`、`/keyboard/key` | 30 秒 |
+| `/keyboard/type` | 30 秒，每字另加 100 毫秒，至多 300 秒 |
+
+- 到期回 504 `TIMEOUT` 並讓出名額。到期只是不再等待，**已送出之動作無法收回，可能已部分或全部生效**：重送前先截圖確認；超長文字請分次送出。
+- 頁面拖曳與組合鍵失敗或到期時，會先補做放開再回覆，避免留下按住之狀態：拖曳放開滑鼠鍵，組合鍵依所送之 `keys` 逐鍵放開。補做至多 2 秒，故回覆至多再晚 2 秒。系統級之拖曳與組合鍵由外部程式一次做完，逾時後**不補做放開**，按鍵可能仍按住：重送前先確認桌面狀態。
 
 ### 零信任設計
 
@@ -426,7 +533,8 @@ caller 可任意 retry / 中斷 / agent swap，server 維持自洽：
 - `GET /chrome` 永遠回真實當前 state；`closed` 含 `lastError`（chromium 異常死亡時記下原因）
 - `POST /chrome/open` 不指定 `mode` 時是 **idempotent**：已開回 `reused: true`；caller 給不同 `url` 自動 navigate 一次；`closed` 則直接 launch
 - 所有 lifecycle 操作（open / close / shutdown）走 serial queue 序列化，並發 `/chrome/open` + `DELETE /chrome` 不會 race；timeout 路徑會等底層資源真釋放（最多 30s grace）才放鎖，避免下一筆 retry 撞 `SingletonLock`
-- 失敗響應的 `code` / `retry` 欄位讓 caller 寫穩定分支（不依賴 message 字串）
+- 失敗響應的 `code` / `retry` 欄位讓 caller 寫穩定分支（不依賴 message 字串）；`error` 為固定文字，不帶例外原文
+- 每個操作都有時限與名額，任何請求都會有結果：收到回覆，或連線中斷（本體未送完，或以 chunked 送出而過大者）。請求端自行中斷者，等候中之操作不再執行，執行中者照常做完並記錄
 - shutdown 走「先 close chrome → 再 stop server」順序，避免新 chromium 變孤兒；60s 硬上限後 `process.exit(1)` 由 OS 回收
 
 ### 跨平台
@@ -553,7 +661,7 @@ Chrome 的「視窗外框」「頁面邏輯尺寸」「像素密度」是三件*
 | `state` | 操作完之後 chrome 的狀態（成功必為 `open`） |
 | `reused` | `true` 代表已有現存 chrome 被沿用（無 mode 或 mode=reuse 都可能） |
 | `gotoOk` | 導頁是否成功（state-first 設計：失敗也算 Chrome 已開） |
-| `gotoError` | gotoOk=false 時的錯誤訊息 |
+| `gotoError` | gotoOk=false 時的錯誤訊息，為固定文字：`navigation failed: net::ERR_…`、`page.goto timeout[16000ms]`、`the operation timed out`、`the operation failed` 等 |
 
 > 採 `waitUntil: 'commit'` + 15s timeout；只等 Chrome 接受導頁就返回，避免 PDF / 串流頁卡死。
 
@@ -608,9 +716,11 @@ curl -H "$AUTH" $HOST/chrome
 // state === 'closed'（含一般關閉與 chromium 異常死亡）
 { "state": "closed" }
 
-// state === 'closed' 且有殘留錯誤訊息（chromium 上次異常結束）
+// state === 'closed' 且有殘留錯誤訊息（chromium 上次異常結束、啟動或關閉失敗）
 { "state": "closed", "lastError": "context closed unexpectedly" }
 ```
+
+`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。
 
 caller 可從 state 判斷下一步：
 - `closed` → 打 `/chrome/open` 啟動
@@ -658,11 +768,11 @@ Body：
 { "ok": true, "url": "https://example.com" }
 ```
 
-回應（goto 失敗，例如 DNS 錯、網路錯、target closed）：
+回應（goto 失敗，例如 DNS 錯、網路錯；HTTP 500）：
 ```json
-{ "ok": false, "error": "page.goto: net::ERR_NAME_NOT_RESOLVED ...", "code": "UNKNOWN", "retry": "never" }
+{ "ok": false, "error": "navigation failed: net::ERR_NAME_NOT_RESOLVED", "code": "UNKNOWN", "retry": "never" }
 ```
-（含 `timeout` 字樣 → `code: "TIMEOUT", retry: "after_1s"`；含 `Target closed` 字樣 → `code: "CHROME_NOT_OPEN", retry: "after_recovery"`）
+（導頁逾時 → 504 `code: "TIMEOUT", retry: "after_1s"`；期間 Chrome 關閉 → 503 `code: "CHROME_NOT_OPEN", retry: "after_recovery"`）
 
 > `url`（成功時）是實際載入的 URL（從 `page.url()` 取，反映 redirect 後最終位址）。
 > 與 `/chrome/open` 不同：navigate 失敗時直接走統一 `{ ok: false, error, code, retry }` 格式（不再回 `gotoOk: false` 的半成功）。`/chrome/open` 仍保留 `gotoOk` 因為 lifecycle 與 navigate 是兩件事（chrome 已開即視為 lifecycle 成功）。
@@ -686,18 +796,23 @@ Body：
 { "ok": true, "result": "Example Domain" }
 ```
 
-回應（失敗 / 5s timeout）：
+回應（5s timeout；HTTP 504）：
 ```json
 { "ok": false, "error": "evaluate timeout[5000ms]", "code": "TIMEOUT", "retry": "after_1s" }
+```
+
+回應（腳本自己之錯誤；HTTP 500，`error` 為其原文）：
+```json
+{ "ok": false, "error": "page.evaluate: ReferenceError: foo is not defined", "code": "UNKNOWN", "retry": "never" }
 ```
 
 | 欄位 | 說明 |
 |---|---|
 | `ok` | script 是否成功執行（語法 / runtime / timeout 任一失敗為 `false`） |
-| `result` | 成功時為 script 回傳值（`ok: false` 時無此欄位） |
+| `result` | 成功時為 script 回傳值（`ok: false`，或回傳值為 `undefined` 時無此欄位）；無法轉為 JSON 者（如 BigInt）回 500 `BAD_RESPONSE` |
 | `error` / `code` / `retry` | 失敗時的統一錯誤格式（見[響應契約](#響應契約)） |
 
-> 5 秒 timeout：含無限迴圈、永不 resolve 的 Promise 等情境會被中斷，回 `{ ok: false, error: "evaluate timeout[5000ms]" }`。
+> 5 秒 timeout：腳本沒有在時限內結束者（如永不 resolve 的 Promise），回 504 `{ ok: false, error: "evaluate timeout[5000ms]" }`。
 > ⚠ timeout 只是讓 HTTP request 結束，**頁面內 JS 仍可能在 chromium 中繼續跑**。若 caller 的 script 進入無限迴圈，建議用 `mode: 'replace'` 重啟 chrome。
 
 ⚠️ **`script` 是 expression，不是 statement**（Playwright `page.evaluate` 語意）：
@@ -837,7 +952,9 @@ curl -H "$AUTH" -X POST $HOST/keyboard/type \
   -H 'Content-Type: application/json' -d '{"text":"你好世界"}'
 ```
 
-**逾時（Linux）**：`xdotool type` 逐字按鍵，耗時與字數成正比，故逾時依該段文字長度增加：
+**逾時**：整個請求之時限為 30 秒，每字另加 100 毫秒，至多 300 秒（見[同時執行與等候](#同時執行與等候)）；到期回 504 `TIMEOUT`，Linux 之其餘各段不再送出，已送出之文字不收回。
+
+**各段之逾時（Linux）**：`xdotool type` 逐字按鍵，耗時與字數成正比，故另有逾時依該段文字長度增加：
 
 ```
 逾時毫秒 = min(300000, 5000 + 30 × 字數)
@@ -847,7 +964,7 @@ curl -H "$AUTH" -X POST $HOST/keyboard/type \
 - 每字 30 ms：xdotool 預設按鍵間隔為 12 ms，取 2.5 倍，為載入較重之桌面留餘裕。固定 5 秒時，約 160 字以上之文字即使 xdotool 運作正常也會被判逾時。
 - 上限 300000 ms（5 分鐘，約 9,800 字之 ASCII 段落即達上限）：避免卡住之 xdotool 無限期占住該次請求。超長文字請分次送出。
 - 文字依 ASCII 與非 ASCII 切段，**各 ASCII 段各自計時**（非 ASCII 字元走 `xdotool key U<codepoint>`，每次固定 5 秒）。
-- 失敗時 HTTP `error` 與服務端 console 只有固定詞彙，**不含打字內容、引數或指令列**（打字內容可能是密碼）：`xdotool timeout`（`code: "TIMEOUT"`、`retry: "after_1s"`）、`xdotool unavailable`（找不到 xdotool）、`xdotool failed`（其餘失敗）；後兩者回 `code: "UNKNOWN"`、`retry: "never"`。逾時只看後端自己之逾時結果，**打字內容含 "timeout" 字樣不會被誤判為逾時**。截圖（`import`）與其他 Linux 呼叫同此詞彙。
+- 失敗時 HTTP `error` 與服務端 console 只有固定詞彙，**不含打字內容、引數或指令列**（打字內容可能是密碼；開啟 `logDetail` 者之 console 亦同，Linux 後端之錯誤本身即不含）：`xdotool timeout`（504、`code: "TIMEOUT"`、`retry: "after_1s"`）、`xdotool unavailable`（找不到 xdotool）、`xdotool failed`（其餘失敗）；後兩者回 500、`code: "UNKNOWN"`、`retry: "never"`。逾時只看後端自己之逾時結果，**打字內容含 "timeout" 字樣不會被誤判為逾時**。截圖（`import`）與其他 Linux 呼叫同此詞彙。
 
 ---
 
@@ -904,7 +1021,7 @@ curl -H "$AUTH" -X POST $HOST/chrome/keyboard/type \
 | 功能鍵 | `F1` ~ `F12` |
 | Modifier | `Control` / `Shift` / `Alt` / `Meta` |
 
-> `/chrome/keyboard/type` 走 `insertText`，**不觸發物理 keydown/keyup**。靠 keydown 偵測的頁面（如全域 hotkey）改用 `/chrome/keyboard/key` 逐鍵 press。
+> `/chrome/keyboard/type` 之英數與常用符號逐字觸發 `keydown`、`keyup`；其餘字元（如中文）直接輸入，**不觸發**。頁面之熱鍵、組合鍵用 `/chrome/keyboard/key`。
 
 ---
 
@@ -987,10 +1104,10 @@ curl -H "$AUTH" -X POST $HOST/screenshot \
 
 8. **page 卡死自救（runaway script / 惡意網頁）**
    兩種情境會把 page 主執行緒卡住：
-   - `/chrome/evaluate` 送出含無限迴圈或重 sync 計算的 script（API 會 hang 5s 後 timeout，但 page 仍卡）
+   - `/chrome/evaluate` 送出含無限迴圈或重 sync 計算的 script（API 於 5s 後回 504，但 page 仍卡）
    - `/chrome/navigate` 到含 `<script>while(true){}</script>` 之類的網頁（API 立刻回 `ok:true`，但 page 卡）
 
-   **徵兆**：後續所有 `/chrome/*`（screenshot / mouse / keyboard / evaluate / navigate）都 hang 或 timeout。
+   **徵兆**：後續所有 `/chrome/*`（screenshot / mouse / keyboard / evaluate / navigate）都逾時（504 `TIMEOUT`），或因前面之操作逾時而久候。
    **恢復**：`DELETE /chrome` → 等回 `closed: true` → `POST /chrome/open` 重開。server 不會自動救卡死的 page，由 caller 觀察徵兆後重啟。
 
 9. **輸入前先確定 focus**
@@ -1007,7 +1124,9 @@ curl -H "$AUTH" -X POST $HOST/screenshot \
 ### 限制
 
 - 僅支援**單一 Chrome、單一 page**；不支援多 tab 並行、多 context
-- `/chrome/keyboard/type` 不觸發物理 `keydown/keyup`；依賴那些事件的頁面要改走 `/chrome/keyboard/key`
+- 同類之輸入一次只執行一個；同時執行數、等候數與時限見[同時執行與等候](#同時執行與等候)。時限為固定值，不能設定
+- 逾時只停止等待，不能中止已送出之動作或外部程式；系統級之拖曳與組合鍵逾時後不補做放開，重送前先確認桌面狀態
+- `/chrome/keyboard/type` 只有英數與常用符號會觸發 `keydown`、`keyup`；其餘字元（如中文）直接輸入，不觸發
 - Linux 系統級需安裝 `xdotool` 與 `imagemagick`
 - Windows 系統級依賴 `w-mousekey`（內含 AHK 64-bit）
 

@@ -1,20 +1,16 @@
-// unit：src/security.mjs（設定解析、迴路判定、Host 解析、Bearer 定時比較、閘門邏輯）
+// unit：src/security.mjs（設定解析、迴路判定、權杖之產生與存檔、啟動輸出）；請求之驗證由 w-serv-gate 負責，見 api-security、api-permissions
 // 每條斷言之 Rxx 對應 sgud/rule/rulebook.md 之 SEC-xx 規則。不綁 port、不碰使用者家目錄。
 
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
     DEFAULT_HOST,
     isLoopbackHost,
-    parseHostHeader,
     defaultTokenFile,
     persistToken,
     resolveSecurity,
-    checkBearer,
-    createGate,
     describeSecurity
 } from '../src/security.mjs'
 
@@ -23,8 +19,6 @@ const fdTmp = path.join(fdTest, '_tmp', 'unit-security')
 
 const TOK = 'unit-token-0123456789abcdef-QQ'
 const TOK2 = 'unit-token-ZZZZZZZZZZZZZZZZZZZZ-2'
-
-const sha = (s) => crypto.createHash('sha256').update(s).digest()
 
 describe('unit-security', function() {
 
@@ -38,26 +32,9 @@ describe('unit-security', function() {
             }
         })
         it('R08 非迴路／認不得之寫法 → false（保守：須 token 才能啟動）', () => {
-            for (const h of ['0.0.0.0', '::', '', ' ', '192.168.1.5', '10.0.0.1', '100.120.70.67', 'example.com', 'localhost.evil.com', '127.0.0.1.evil.com', '128.0.0.1', '::ffff:10.0.0.1', undefined, null, 127, '127.1']) {
+            for (const h of ['0.0.0.0', '::', '', ' ', '192.168.1.5', '10.0.0.1', '100.64.0.1', 'example.com', 'localhost.evil.com', '127.0.0.1.evil.com', '128.0.0.1', '::ffff:10.0.0.1', undefined, null, 127, '127.1']) {
                 assert.equal(isLoopbackHost(h), false, String(h))
             }
-        })
-    })
-
-    describe('parseHostHeader', () => {
-        it('R06 合法 Host → 小寫主機名稱（去 port；IPv6 保留中括號）', () => {
-            assert.equal(parseHostHeader('127.0.0.1:7000'), '127.0.0.1')
-            assert.equal(parseHostHeader('LocalHost'), 'localhost')
-            assert.equal(parseHostHeader('[::1]:7000'), '[::1]')
-            assert.equal(parseHostHeader('example.com:80'), 'example.com')
-        })
-        it('R06 格式異常 → null', () => {
-            for (const v of [undefined, null, '', 'a b', 'u@h', 'h:p', 'h:123456', 'h/x', 'a,b', '[::1', 'h@', 'localhost\u00a0', '\u00a0localhost', 'local\u00a0host']) {
-                assert.equal(parseHostHeader(v), null, JSON.stringify(v))
-            }
-        })
-        it('R06 外圍空白只認 SP／HTAB（RFC 7230 OWS），不認 NBSP 等 Unicode 空白', () => {
-            assert.equal(parseHostHeader('  localhost:7000\t'), 'localhost')
         })
     })
 
@@ -79,7 +56,7 @@ describe('unit-security', function() {
     })
 
     describe('resolveSecurity：預設值與優先序', () => {
-        it('R01 全預設 → 127.0.0.1、迴路、自動產生 token（待寫入預設檔）、evaluate 關、無 CORS', () => {
+        it('R01 全預設 → 127.0.0.1、迴路、自動產生 token（待寫入預設檔）、evaluate 關、不允許跨站來源', () => {
             const c = resolveSecurity({}, {}, { port: 7000 })
             assert.equal(DEFAULT_HOST, '127.0.0.1')
             assert.equal(c.host, '127.0.0.1')
@@ -90,7 +67,6 @@ describe('unit-security', function() {
             assert.equal(c.tokenFile, defaultTokenFile(7000))
             assert.equal(c.evaluate, false)
             assert.deepEqual(c.allowedOrigins, [])
-            assert.equal(c.cors, false)
             assert.equal(c.hostCheck, true)
             assert.deepEqual([...c.hostSet].sort(), ['127.0.0.1', '[::1]', 'localhost'])
         })
@@ -118,6 +94,37 @@ describe('unit-security', function() {
             const r = resolveSecurity({ token: TOK, tokenFile: path.join(fdTmp, 'ignored.token') }, {})
             assert.equal(r.persist, false)
             assert.equal(r.tokenFile, null)
+        })
+
+        it('R11 tokenFile、auditLogFile 給了而無效 → 拒絕啟動，不改用環境變數，訊息固定且不含所給之值；未給、環境變數為空白者照常', () => {
+            const f = path.join(fdTmp, 'given.token')
+            fs.writeFileSync(f, TOK2 + '\n')
+            const fAudit = path.join(fdTmp, 'given.jsonl')
+            const env = { SCREENCTL_TOKEN_FILE: f, SCREENCTL_AUDIT_LOG_FILE: fAudit }
+            const bads = [
+                [5, 'be a non-empty string'],
+                [true, 'be a non-empty string'],
+                [{}, 'be a non-empty string'],
+                [[], 'be a non-empty string'],
+                ['', 'be a non-empty string'],
+                ['   ', 'be a non-blank string'],
+                ['SECRET\0b', 'not contain a NUL character'],
+            ]
+            for (const name of ['tokenFile', 'auditLogFile']) {
+                for (const [v, must] of bads) {
+                    assert.throws(() => resolveSecurity({ [name]: v }, env), { code: 'SCREENCTL_CONFIG', message: `refusing to start: invalid ${name}: must ${must}` }, `${name}=${JSON.stringify(v)}`)
+                }
+            }
+            for (const v of [undefined, null]) {
+                const c = resolveSecurity({ tokenFile: v, auditLogFile: v }, env)
+                assert.deepEqual([c.token, c.tokenFile, c.audit.file], [TOK2, f, fAudit])
+            }
+            // 已由 token 選項或環境變數給權杖：tokenFile 不使用也不檢查；auditLogFile 不論紀錄是否關閉都檢查
+            assert.equal(resolveSecurity({ token: TOK, tokenFile: 5 }, {}).token, TOK)
+            assert.equal(resolveSecurity({ tokenFile: 5 }, { SCREENCTL_TOKEN: TOK }).token, TOK)
+            assert.throws(() => resolveSecurity({ token: TOK, auditLog: false, auditLogFile: 5 }, {}), { code: 'SCREENCTL_CONFIG' })
+            const blank = resolveSecurity({}, { SCREENCTL_TOKEN_FILE: '  ', SCREENCTL_AUDIT_LOG_FILE: '  ' }, { port: 7000 })
+            assert.deepEqual([blank.tokenFile, path.basename(blank.audit.file)], [defaultTokenFile(7000), 'audit-7000.jsonl'])
         })
 
         it('R09 tokenFile 給相對路徑時轉為絕對路徑（啟動輸出才指得到實際檔案）', () => {
@@ -215,10 +222,9 @@ describe('unit-security', function() {
             assert.throws(() => resolveSecurity({}, { SCREENCTL_ENABLE_EVALUATE: 'maybe' }), /refusing to start/)
         })
 
-        it('R10 allowedOrigins：陣列或逗號字串；正規化（小寫、去尾斜線）；選項 > 環境變數；產生 CORS 白名單設定', () => {
+        it('R10 allowedOrigins：陣列或逗號字串；正規化（小寫、去尾斜線）；選項 > 環境變數', () => {
             const c = resolveSecurity({ allowedOrigins: [' HTTPS://Dev.Example/ ', 'http://localhost:3000', 'http://localhost:3000'] }, {})
             assert.deepEqual(c.allowedOrigins, ['https://dev.example', 'http://localhost:3000'])
-            assert.deepEqual(c.cors, { origin: ['https://dev.example', 'http://localhost:3000'], credentials: false, maxAge: 600 })
             assert.deepEqual(resolveSecurity({}, { SCREENCTL_ALLOWED_ORIGINS: 'https://a.example, https://b.example:8443' }).allowedOrigins, ['https://a.example', 'https://b.example:8443'])
             assert.deepEqual(resolveSecurity({ allowedOrigins: [] }, { SCREENCTL_ALLOWED_ORIGINS: 'https://a.example' }).allowedOrigins, [])
         })
@@ -369,285 +375,6 @@ describe('unit-security', function() {
             assert.throws(() => persistToken(f2, TOK, { replace: false, fsApi: failFallback }), /ENOSPC/)
             assert.equal(fs.existsSync(f2), false, '半檔應被清除')
             assert.deepEqual(leftovers(d), [])
-        })
-    })
-
-    describe('checkBearer：定時比較', () => {
-        const d = sha(TOK)
-
-        it('R02 正確 → true；各種錯誤 → false', () => {
-            assert.equal(checkBearer(`Bearer ${TOK}`, d), true)
-            assert.equal(checkBearer(`bearer ${TOK}`, d), true)
-            assert.equal(checkBearer(`BEARER   ${TOK}  `, d), true)
-            for (const v of [undefined, null, '', 'Bearer', 'Bearer ', TOK, `Basic ${TOK}`, `Bearer ${TOK}x`, `Bearer x${TOK}`, `Bearer ${TOK} y`, `Bearer ${TOK2}`, `Token ${TOK}`, `Bearer\n${TOK}`, 12345, `Bearer ${TOK}\u00a0`, `\u00a0Bearer ${TOK}`, `Bearer\u00a0${TOK}`]) {
-                assert.equal(checkBearer(v, d), false, JSON.stringify(v))
-            }
-            assert.equal(checkBearer(`\tBearer \t${TOK} \t`, d), true, '外圍只認 SP／HTAB')
-        })
-
-        it('R02 一律以 crypto.timingSafeEqual 比較兩個 32 byte 摘要（含格式錯誤與長度不同之輸入，不因長度而提前結束）', () => {
-            const orig = crypto.timingSafeEqual
-            const calls = []
-            crypto.timingSafeEqual = (a, b) => {
-                calls.push([a.length, b.length])
-                return orig.call(crypto, a, b)
-            }
-            try {
-                const inputs = [`Bearer ${TOK}`, `Bearer ${TOK2}`, 'Bearer x', 'Bearer ' + 'y'.repeat(300), 'garbage', undefined, '']
-                for (const v of inputs) checkBearer(v, d)
-                assert.equal(calls.length, inputs.length, '每次檢查都必須做一次定時比較')
-                assert.ok(calls.every(([x, y]) => x === 32 && y === 32), JSON.stringify(calls))
-            }
-            finally {
-                crypto.timingSafeEqual = orig
-            }
-        })
-    })
-
-    describe('createGate', () => {
-        // 最小化之 Hapi 替身：response().code().header().takeover()
-        const h = {
-            continue: Symbol('continue'),
-            response(body) {
-                const r = { body, status: 200, headers: {}, taken: false }
-                r.code = (c) => {
-                    r.status = c; return r
-                }
-                r.header = (k, v) => {
-                    r.headers[k] = v; return r
-                }
-                r.takeover = () => {
-                    r.taken = true; return r
-                }
-                return r
-            },
-        }
-        const req = (o = {}) => ({
-            headers: o.headers || {},
-            method: o.method || 'get',
-            path: Object.hasOwn(o, 'path') ? o.path : '/chrome', // Hapi 之 request 必有 path
-            route: { settings: { app: o.app || {} } },
-            raw: o.rawHeaders ? { req: { rawHeaders: o.rawHeaders } } : undefined,
-            app: { ...(o.reqApp || {}) },
-            response: o.response,
-        })
-        // Hapi 回應物件之替身：Boom 錯誤（isBoom、output.statusCode）
-        const boom = (statusCode) => ({ isBoom: true, output: { statusCode } })
-
-        it('R06 非迴路 + allowedHosts：Host 不在名單 → 403；在名單 → 通過', () => {
-            const g = createGate(resolveSecurity({ host: '0.0.0.0', token: TOK, allowedHosts: ['screenctl.lan'] }, {}))
-            assert.equal(g.onRequest(req({ headers: { host: 'screenctl.lan:7000' } }), h), h.continue)
-            const r = g.onRequest(req({ headers: { host: 'evil.example' } }), h)
-            assert.equal(r.status, 403)
-            assert.equal(r.body.code, 'FORBIDDEN_HOST')
-        })
-
-        it('R06 非迴路未設 allowedHosts：不檢查 Host（token 為唯一防線）', () => {
-            const g = createGate(resolveSecurity({ host: '0.0.0.0', token: TOK }, {}))
-            assert.equal(g.onRequest(req({ headers: { host: 'anything.example' } }), h), h.continue)
-            assert.equal(g.onRequest(req({ headers: {} }), h), h.continue)
-        })
-
-        // 以下 onPreResponse 各案：Hapi 21.4.13 起 Host 格式不合者由 Hapi 於所有 onRequest 擴充之前回 400，本套件之 onRequest 執行不到；
-        // 契約（spec：SEC-06「格式異常→403」）要求仍以本套件之 403 FORBIDDEN_HOST 與操作紀錄處理。
-        const HAPI_BAD_HOSTS = ['127.0.0.1:7000@evil.example', 'user@127.0.0.1:7000', '127.0.0.1:7000, evil.example', 'bad host', '127.0.0.1:7000/x', `evil.example/${TOK}`, 'a\tb', '[::1']
-
-        it('R06 onPreResponse：Hapi 以 400 擋下且本套件之 Host 判定為拒絕 → 改為 403 FORBIDDEN_HOST（本套件格式之本體）並記 app.denied', () => {
-            const g = createGate(resolveSecurity({ token: TOK }, {}))
-            for (const host of [...HAPI_BAD_HOSTS, undefined, '']) {
-                const q = req({ headers: { host }, response: boom(400) })
-                const r = g.onPreResponse(q, h)
-                assert.equal(r.status, 403, String(host))
-                assert.equal(r.taken, true)
-                assert.deepEqual(r.body, { ok: false, error: 'forbidden: Host header is not allowed', code: 'FORBIDDEN_HOST', retry: 'never' }, String(host))
-                assert.equal(q.app.denied, 'FORBIDDEN_HOST', String(host))
-            }
-        })
-
-        it('R06 onPreResponse：重複的 Host（原始標頭）且 Hapi 已以 400 擋下 → 403（訊息為 duplicate），不論 hostCheck 是否開啟', () => {
-            const dup = ['Host', 'a@b', 'Host', 'localhost']
-            for (const cfg of [{ token: TOK }, { host: '0.0.0.0', token: TOK }]) {
-                const g = createGate(resolveSecurity(cfg, {}))
-                const q = req({ headers: { host: 'a@b' }, rawHeaders: dup, response: boom(400) })
-                const r = g.onPreResponse(q, h)
-                assert.equal(r.status, 403, JSON.stringify(cfg))
-                assert.equal(r.body.code, 'FORBIDDEN_HOST')
-                assert.equal(r.body.error, 'forbidden: duplicate Host header')
-                assert.equal(q.app.denied, 'FORBIDDEN_HOST')
-            }
-        })
-
-        it('R06 onPreResponse：不碰本套件判定放行者（合法 Host 之 400，如 payload 破損）、非 400 之 Boom、非 Boom 回應、無回應、symbol 回應、已被閘門拒絕者', () => {
-            const g = createGate(resolveSecurity({ token: TOK }, {}))
-            // 合法 Host + Hapi 之 400（例如 payload 破損）：維持 Hapi 原回應
-            for (const host of ['127.0.0.1:7000', 'localhost', 'LOCALHOST:7000', '[::1]:7000']) {
-                const q = req({ headers: { host }, response: boom(400) })
-                assert.equal(g.onPreResponse(q, h), h.continue, host)
-                assert.equal(q.app.denied, undefined, host)
-            }
-            // 非 400 之 Boom、非 Boom 回應、無回應、close／abandon 之 symbol：即使 Host 不合格也不改寫（本調適只處理 Hapi 之 Host 驗證 400）
-            const bad = { host: 'a@b' }
-            for (const response of [boom(404), boom(401), boom(403), boom(500), { isBoom: false, statusCode: 400 }, { statusCode: 403 }, null, undefined, Symbol('close')]) {
-                const q = req({ headers: bad, response })
-                assert.equal(g.onPreResponse(q, h), h.continue, String(response && response.statusCode))
-                assert.equal(q.app.denied, undefined)
-            }
-            // 已被閘門拒絕者（原因碼已記）：不覆寫
-            const q = req({ headers: bad, response: boom(400), reqApp: { denied: 'FORBIDDEN_ORIGIN' } })
-            assert.equal(g.onPreResponse(q, h), h.continue)
-            assert.equal(q.app.denied, 'FORBIDDEN_ORIGIN')
-        })
-
-        it('R06 onPreResponse：非迴路未設 allowedHosts（刻意不檢查 Host）→ Hapi 之 400 維持原回應，不改寫', () => {
-            const g = createGate(resolveSecurity({ host: '0.0.0.0', token: TOK }, {}))
-            for (const host of HAPI_BAD_HOSTS) {
-                const q = req({ headers: { host }, response: boom(400) })
-                assert.equal(g.onPreResponse(q, h), h.continue, host)
-                assert.equal(q.app.denied, undefined, host)
-            }
-        })
-
-        it('R06 onRequest 與 onPreResponse 共用同一 Host 判定：同一組輸入、同一設定，兩者「拒絕與否」與訊息必須一致（三種設定 × 多種 Host × 有無重複標頭）', () => {
-            const cfgs = [
-                { token: TOK },
-                { token: TOK, allowedHosts: ['screenctl.lan', '[::2]'] },
-                { host: '0.0.0.0', token: TOK },
-                { host: '0.0.0.0', token: TOK, allowedHosts: ['screenctl.lan'] },
-            ]
-            const hosts = [...HAPI_BAD_HOSTS, undefined, '', 'localhost', '127.0.0.1:7000', 'LOCALHOST', '[::1]:7000', 'screenctl.lan', 'screenctl.lan:7000', '[::2]:7000', 'evil.example', '127.0.0.1:', '[zz]:80', 'a%41', 'a,b', '127.0.0.1\u00a0', '\u00a0127.0.0.1']
-            let denied = 0
-            let passed = 0
-            for (const cfg of cfgs) {
-                const g = createGate(resolveSecurity(cfg, {}))
-                for (const host of hosts) {
-                    for (const rawHeaders of [undefined, ['Host', String(host), 'Host', 'localhost']]) {
-                        const a = g.onRequest(req({ headers: { host }, rawHeaders }), h)
-                        const q = req({ headers: { host }, rawHeaders, response: boom(400) })
-                        const b = g.onPreResponse(q, h)
-                        const label = `${JSON.stringify(cfg)} host=${JSON.stringify(host)} dup=${!!rawHeaders}`
-                        if (a === h.continue) {
-                            assert.equal(b, h.continue, label)
-                            passed++
-                        }
-                        else {
-                            assert.equal(b.status, a.status, label)
-                            assert.deepEqual(b.body, a.body, label)
-                            assert.equal(q.app.denied, 'FORBIDDEN_HOST', label)
-                            denied++
-                        }
-                    }
-                }
-            }
-            assert.ok(denied > 40 && passed > 10, `組合覆蓋不足（拒絕 ${denied}、放行 ${passed}）`)
-        })
-
-        it('R05 Origin：無 Origin 通過；有 Origin 須與（已正規化之）白名單逐字相同，否則 403（大小寫不同、尾斜線、預設 port 寫法皆拒）', () => {
-            const g = createGate(resolveSecurity({ token: TOK, allowedOrigins: ['https://dev.example:443', 'http://localhost:3000/'] }, {}))
-            const base = { host: '127.0.0.1:7000' }
-            assert.equal(g.onRequest(req({ headers: base }), h), h.continue)
-            assert.equal(g.onRequest(req({ headers: { ...base, origin: 'https://dev.example' } }), h), h.continue)
-            assert.equal(g.onRequest(req({ headers: { ...base, origin: 'http://localhost:3000' } }), h), h.continue)
-            for (const origin of ['https://evil.example', 'null', '', 'https://dev.example/', 'https://dev.example:443', 'HTTPS://DEV.EXAMPLE', 'https://Dev.Example', 'http://localhost:03000', 'http://localhost:3000/']) {
-                const r = g.onRequest(req({ headers: { ...base, origin } }), h)
-                assert.equal(r.status, 403, origin)
-                assert.equal(r.body.code, 'FORBIDDEN_ORIGIN')
-            }
-        })
-
-        // 規則 SEC-15 之各種設定：Host 檢查啟用（迴路預設、迴路加白名單、非迴路加白名單）與不啟用（非迴路）、Origin 白名單有無；標頭皆為該設定下會通過者
-        const R15_SETTINGS = [
-            ['迴路預設', { token: TOK }, { host: '127.0.0.1:7000' }],
-            ['迴路＋Host 與 Origin 白名單', { token: TOK, allowedHosts: ['proxy.lan'], allowedOrigins: ['https://dev.example'] }, { host: 'proxy.lan', origin: 'https://dev.example' }],
-            ['非迴路、不檢查 Host', { token: TOK, host: '0.0.0.0' }, { host: 'anything.example' }],
-            ['非迴路＋Host 白名單', { token: TOK, host: '0.0.0.0', allowedHosts: ['screenctl.lan'] }, { host: 'screenctl.lan' }],
-        ]
-
-        it('R15 請求目標不含路徑（request.path 為空字串，或不是字串）→ 400 VALIDATION 並接管回應、記拒絕原因；各種設定 × 各方法 × 有無 token 皆同', () => {
-            for (const [label, cfg, headers] of R15_SETTINGS) {
-                const g = createGate(resolveSecurity(cfg, {}))
-                for (const method of ['get', 'head', 'post', 'put', 'options']) {
-                    for (const auth of [{}, { authorization: `Bearer ${TOK}` }]) {
-                        for (const p of ['', undefined]) {
-                            const where = `${label} ${method} token=${!!auth.authorization} path=${JSON.stringify(p)}`
-                            const q = req({ headers: { ...headers, ...auth }, method, path: p })
-                            const r = g.onRequest(q, h)
-                            assert.equal(r.status, 400, where)
-                            assert.deepEqual(r.body, { ok: false, error: 'invalid request target: must include a path', code: 'VALIDATION', retry: 'never' }, where)
-                            assert.equal(r.taken, true, where)
-                            assert.equal(q.app.denied, 'VALIDATION', where)
-                        }
-                    }
-                }
-            }
-        })
-
-        it('R15 路徑非空者一律放行（只看是否為空，不判斷路徑內容），且不記拒絕原因', () => {
-            for (const [label, cfg, headers] of R15_SETTINGS) {
-                const g = createGate(resolveSecurity(cfg, {}))
-                for (const p of ['/', '//', '/chrome', '/no/such/route', '/%20', ' ', '*']) {
-                    const q = req({ headers, path: p })
-                    assert.equal(g.onRequest(q, h), h.continue, `${label} path=${JSON.stringify(p)}`)
-                    assert.equal(q.app.denied, undefined)
-                }
-            }
-        })
-
-        it('R15 Host、Origin 之判定在前：兩者不合而路徑亦為空時，仍回原本之 403 與原因', () => {
-            const g = createGate(resolveSecurity({ token: TOK }, {}))
-            const a = g.onRequest(req({ headers: { host: 'evil.example' }, path: '' }), h)
-            assert.deepEqual([a.status, a.body.code], [403, 'FORBIDDEN_HOST'])
-            const b = g.onRequest(req({ headers: { host: '127.0.0.1:7000', origin: 'https://evil.example' }, path: '' }), h)
-            assert.deepEqual([b.status, b.body.code], [403, 'FORBIDDEN_ORIGIN'])
-        })
-
-        it('R06/R02 原始標頭中重複的 Host、Authorization（Node 只留第一個）→ 拒絕；Origin 重複由 Node 合併後比對失敗', () => {
-            const g = createGate(resolveSecurity({ token: TOK }, {}))
-            const dupHost = ['Host', 'localhost', 'Host', 'evil.example']
-            const r = g.onRequest(req({ headers: { host: 'localhost' }, rawHeaders: dupHost }), h)
-            assert.equal(r.status, 403)
-            assert.equal(r.body.code, 'FORBIDDEN_HOST')
-            assert.equal(g.onRequest(req({ headers: { host: 'localhost' }, rawHeaders: ['Host', 'localhost', 'Accept', '*/*'] }), h), h.continue)
-            // 大小寫不同之重複名稱亦算重複
-            assert.equal(g.onRequest(req({ headers: { host: 'localhost' }, rawHeaders: ['HOST', 'localhost', 'host', 'localhost'] }), h).status, 403)
-            const good = `Bearer ${TOK}`
-            assert.equal(g.onPreAuth(req({ headers: { authorization: good }, rawHeaders: ['Authorization', good] }), h), h.continue)
-            const dupAuth = g.onPreAuth(req({ headers: { authorization: good }, rawHeaders: ['Authorization', good, 'authorization', 'Bearer wrong-token-0123456789abcdef'] }), h)
-            assert.equal(dupAuth.status, 401)
-            assert.equal(g.onPreAuth(req({ headers: { authorization: good }, rawHeaders: ['Authorization', 'Bearer wrong-token-0123456789abcdef', 'Authorization', good] }), h).status, 401)
-            // 公開路由不受 Authorization 重複影響（本來就不看）
-            assert.equal(g.onPreAuth(req({ app: { public: true }, rawHeaders: ['Authorization', 'a', 'Authorization', 'b'] }), h), h.continue)
-        })
-
-        it('R02 onPreAuth：預設路由須 token（401 + WWW-Authenticate）；app.public 免；任何 method 皆不特別放行', () => {
-            const g = createGate(resolveSecurity({ token: TOK }, {}))
-            const r = g.onPreAuth(req(), h)
-            assert.equal(r.status, 401)
-            assert.equal(r.headers['www-authenticate'], 'Bearer')
-            assert.equal(g.onPreAuth(req({ headers: { authorization: `Bearer ${TOK}` } }), h), h.continue)
-            assert.equal(g.onPreAuth(req({ app: { public: true } }), h), h.continue)
-            for (const method of ['options', 'head', 'get', 'post', 'delete']) {
-                assert.equal(g.onPreAuth(req({ method }), h).status, 401, method)
-            }
-            // public 必須嚴格為 true，其他 truthy 值不算
-            assert.equal(g.onPreAuth(req({ app: { public: 'yes' } }), h).status, 401)
-            assert.equal(g.onPreAuth(req({ app: { public: 1 } }), h).status, 401)
-        })
-
-        it('R07 onPreAuth：feature=evaluate 未開 → 403（token 正確時）；無 token 仍 401；開啟後通過', () => {
-            const off = createGate(resolveSecurity({ token: TOK }, {}))
-            const on = createGate(resolveSecurity({ token: TOK, enableEvaluate: true }, {}))
-            const a = { authorization: `Bearer ${TOK}` }
-            assert.equal(off.onPreAuth(req({ app: { feature: 'evaluate' } }), h).status, 401)
-            const r = off.onPreAuth(req({ headers: a, app: { feature: 'evaluate' } }), h)
-            assert.equal(r.status, 403)
-            assert.equal(r.body.code, 'EVALUATE_DISABLED')
-            assert.equal(on.onPreAuth(req({ headers: a, app: { feature: 'evaluate' } }), h), h.continue)
-        })
-
-        it('R02 route 資訊缺失（例如特殊路由）時 onPreAuth 不丟例外，且預設須 token', () => {
-            const g = createGate(resolveSecurity({ token: TOK }, {}))
-            assert.equal(g.onPreAuth({ headers: {}, method: 'get' }, h).status, 401)
-            assert.equal(g.onPreAuth({ headers: {}, method: 'get', route: {} }, h).status, 401)
         })
     })
 

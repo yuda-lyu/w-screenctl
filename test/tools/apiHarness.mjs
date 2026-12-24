@@ -2,6 +2,7 @@
 // 隔離原則：測試期間 SCREENCTL_*、PORT、CHROME_USER_DATA 清空；HOME／USERPROFILE 可指到測試專用夾（os.homedir() 於 Windows 讀 USERPROFILE、POSIX 讀 HOME），
 // 且每個由 start() 啟動之伺服器預設帶一個測試夾內的 auditLogFile，絕不寫入真實使用者目錄。
 import WScreenctl from '../../src/WScreenctl.mjs'
+import { consoleText } from './consoleText.mjs'
 
 const isScreenctlEnv = (k) => k.startsWith('SCREENCTL_') || k === 'PORT' || k === 'CHROME_USER_DATA'
 
@@ -68,14 +69,20 @@ export function makeHarness({ defaults = () => ({}) } = {}) {
             while (servers.length) await h.stop(servers[servers.length - 1])
         },
 
-        // 攔截 console，回傳期間輸出之全文（用於驗證 token 不入 log、警告次數）
+        // 攔截 console，回傳期間輸出之全文（用於驗證 token 不入 log、警告次數）與各次呼叫之原引數（calls，供全等比對）
         async captureConsole(fn) {
             const lines = []
+            const calls = []
             const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info }
-            for (const k of Object.keys(orig)) console[k] = (...a) => lines.push(a.map(String).join(' '))
+            for (const k of Object.keys(orig)) {
+                console[k] = (...a) => {
+                    calls.push(a)
+                    lines.push(consoleText(a))
+                }
+            }
             try {
                 const r = await fn()
-                return { r, out: lines.join('\n'), lines }
+                return { r, out: lines.join('\n'), lines, calls }
             }
             finally {
                 Object.assign(console, orig)

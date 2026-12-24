@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { mock } from 'node:test'
 import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
+import { consoleText } from './tools/consoleText.mjs'
 
 // 注入 fake context，避開真 chromium。模擬 Playwright context 的關鍵介面：
 //   isClosed(), pages(), close()
@@ -11,9 +12,13 @@ function fakeCtx({ url = 'http://x', closed = false, closeImpl } = {}) {
     const ctx = {
         isClosed: () => _closed,
         pages: () => [{ url: () => url }],
-        close: closeImpl || (async () => { _closed = true }),
+        close: closeImpl || (async () => {
+            _closed = true
+        }),
         once: () => {},
-        _setClosed: (v) => { _closed = v },
+        _setClosed: (v) => {
+            _closed = v
+        },
     }
     return ctx
 }
@@ -50,7 +55,11 @@ describe('ChromeManager', () => {
         const m = new ChromeManager()
         m.context = {
             isClosed: () => false,
-            pages: () => [{ url: () => { throw new Error('page closed') } }],
+            pages: () => [{
+                url: () => {
+                    throw new Error('page closed')
+                }
+            }],
         }
         assert.equal(m.snapshot().state, 'closed')
     })
@@ -101,7 +110,9 @@ describe('ChromeManager', () => {
                 this._setClosed(true)
             },
         })
-        m.context._setClosed = function(v) { this._c = v; this.isClosed = () => v }
+        m.context._setClosed = function(v) {
+            this._c = v; this.isClosed = () => v
+        }
         m.createdAt = 't0'
         const r = await m.close()
         assert.equal(closeCalled, 1)
@@ -162,7 +173,9 @@ describe('ChromeManager', () => {
 
     it('queue 前一個 reject 不卡後續', async () => {
         const m = new ChromeManager()
-        const a = m._enqueue(async () => { throw new Error('boom') }).catch((e) => e.message)
+        const a = m._enqueue(async () => {
+            throw new Error('boom')
+        }).catch((e) => e.message)
         const b = m._enqueue(async () => 'ok')
         const [ra, rb] = await Promise.all([a, b])
         assert.equal(ra, 'boom')
@@ -208,7 +221,7 @@ describe('ChromeManager', () => {
     const quiet = async (fn) => {
         const orig = console.error
         const lines = []
-        console.error = (...a) => lines.push(a.map(String).join(' '))
+        console.error = (...a) => lines.push(consoleText(a))
         try {
             return { r: await fn(), out: lines.join('\n') }
         }
@@ -228,8 +241,8 @@ describe('ChromeManager', () => {
         await new Promise((resolve) => setImmediate(resolve))
         const base = timers()
         const { out } = await quiet(() => m._closeInternal())
-        assert.match(out, /context\.close failed; chromium may leak: close boom/)
-        assert.equal(m.lastError, 'close_failed: close boom')
+        assert.equal(out, '[w-screenctl] context.close failed; chromium may leak { reason: \'the operation failed\' }')
+        assert.equal(m.lastError, 'close_failed: the operation failed')
         assert.equal(m.context, null)
         assert.equal(m.createdAt, null)
         assert.equal(timers(), base, '寬限計時器須隨清理結束而清除（修前多留 1 個 30 秒計時器）')
@@ -314,12 +327,14 @@ describe('ChromeManager', () => {
             code: 'TIMEOUT',
             message: 'deadline exceeded',
             expectClosed: 1,
+            lastError: 'the operation timed out', // 不是本套件之逾時格式，不原樣對外
         },
         {
             name: '訊息含 timeout 字樣但 code 非 TIMEOUT → 不視為本層逾時（不進寬限清理，晚到之 context 不被本層關閉）',
             code: 'E_LAUNCH_TIMEOUT',
             message: 'browser launch timeout',
             expectClosed: 0,
+            lastError: 'the operation timed out',
         },
     ]) {
         it(`SC7 _launch：逾時判定看 code 不看文字：${c.name}`, async () => {
@@ -353,7 +368,7 @@ describe('ChromeManager', () => {
                 // 清理為「launchP.then(close)」；等數個微任務週期，使「誤進清理分支」之寫法有機會呈現
                 await new Promise((resolve) => setImmediate(resolve))
                 assert.equal(closed, c.expectClosed)
-                assert.equal(m.lastError, c.message)
+                assert.equal(m.lastError, c.lastError)
                 assert.equal(m.context, null)
             }
             finally {

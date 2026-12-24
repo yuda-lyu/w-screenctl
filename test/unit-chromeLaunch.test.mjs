@@ -11,8 +11,7 @@ import fs from 'fs'
 import path from 'path'
 import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
-import { errResponse } from '../src/routeFactory.mjs'
-import { classify } from '../src/util/errClassify.mjs'
+import failInfo from '../src/util/failInfo.mjs'
 
 const TMP = path.resolve('test/_tmp/unit-chromeLaunch')
 const INFO = wpw.getPlaywrightInfo()
@@ -27,11 +26,13 @@ function makeCtx() {
     let cur = 'about:blank'
     const page = {
         url: () => cur,
-        goto: async (u) => {
-            cur = u
+        goto: async (...args) => {
+            ctx.gotos.push(args)
+            cur = args[0]
         },
     }
     const ctx = {
+        gotos: [], // 每次導頁之引數
         closeCalls: 0,
         isClosed: () => closed,
         pages: () => [page],
@@ -221,6 +222,25 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
         assertGuardArgs(fake.calls.persistent[1].o.args)
     })
 
+    it('開啟時之導頁：新開、重用而網址不同者各導頁一次（送出即算完成、時限 15 秒）；網址相同或未給者不導頁', async () => {
+        fake = installFake()
+        const m = new ChromeManager()
+        const open = (url) => m.open({ userDataDir: path.join(TMP, 'goto'), url })
+        const A = 'https://example.com/a'
+        const B = 'https://example.com/b'
+        const opt = { waitUntil: 'commit', timeout: 15000 }
+        for (const [url, reused, now, gotos] of [
+            [A, false, A, [[A, opt]]],
+            [A, true, A, [[A, opt]]],
+            [undefined, true, A, [[A, opt]]],
+            [B, true, B, [[A, opt], [B, opt]]],
+        ]) {
+            assert.deepEqual(await open(url), { state: 'open', url: now, reused, gotoOk: true, gotoError: null })
+            assert.deepEqual(fake.calls.ctxs[0].gotos, gotos)
+        }
+        assert.equal(fake.calls.persistent.length, 1)
+    })
+
     it('PW-03 啟動失敗：錯誤為 w-playwright 之固定詞彙（E_LAUNCH），不含 Playwright 原訊息；lastError 同；分類 UNKNOWN／never', async () => {
         fake = installFake(async () => {
             throw new Error('browserType.launchPersistentContext: secret-detail C:/somewhere/chrome.exe')
@@ -240,7 +260,7 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
         assert.equal(m.lastError, 'browser launch failed')
         assert.equal(m.isOpen(), false)
         assert.deepEqual(m.snapshot(), { state: 'closed', lastError: 'browser launch failed' })
-        assert.deepEqual(classify(err), { retry: 'never', code: 'UNKNOWN' })
+        assert.deepEqual(failInfo(err), { code: 'UNKNOWN', status: 500, retry: 'never', error: 'browser launch failed' })
         // 失敗後佇列不卡：下一次 open 照常經 w-playwright
         fake.restore()
         fake = installFake()
@@ -259,7 +279,7 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
         await assert.rejects(() => m.open({ userDataDir: path.join(TMP, 'tmo') }), (e) => {
             assert.equal(e.code, 'E_LAUNCH_TIMEOUT')
             assert.equal(e.message, 'browser launch timed out')
-            assert.deepEqual(classify(e), { retry: 'after_1s', code: 'TIMEOUT' })
+            assert.deepEqual(failInfo(e), { code: 'TIMEOUT', status: 504, retry: 'after_1s', error: 'browser launch timed out' })
             return true
         })
         assert.equal(m.lastError, 'browser launch timed out')
@@ -305,7 +325,9 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
                 // 尚未開啟：拋固定訊息，不啟動
                 const e1 = await openErr(m, { userDataDir: v })
                 assert.ok(e1, 'open 應失敗')
-                assert.deepEqual(errResponse(e1), { ok: false, error, code: 'UNKNOWN', retry: 'never' })
+                assert.equal(e1.message, error)
+                // 經 HTTP 者於欄位檢查即被拒（400 VALIDATION）；此文字不在可原樣對外者之列
+                assert.deepEqual(failInfo(e1), { code: 'UNKNOWN', status: 500, retry: 'never', error: 'the operation failed' })
                 assert.equal(fake.calls.persistent.length, 0)
                 assert.equal(m.isOpen(), false)
 
@@ -356,7 +378,7 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
             assert.ok(err, 'open 應失敗')
             assert.equal(err.message, 'cannot create user data folder')
             assert.equal(err.code, native.code)
-            assert.deepEqual(errResponse(err), { ok: false, error: 'cannot create user data folder', code: 'UNKNOWN', retry: 'never' })
+            assert.deepEqual(failInfo(err), { code: 'UNKNOWN', status: 500, retry: 'never', error: 'cannot create user data folder' })
             const seen = [err.message, String(err.cause), ...Object.keys(err).map((k) => String(err[k]))].join('\n')
             assert.ok(!seen.includes('udd-file') && !seen.includes(process.cwd()), `錯誤含路徑：${seen}`)
             assert.equal(fake.calls.persistent.length, 0)

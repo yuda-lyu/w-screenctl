@@ -4,15 +4,13 @@ import os from 'os'
 import path from 'path'
 import trim from 'wsemi/src/trim.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
-import isestr from 'wsemi/src/isestr.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import chkValue from 'wsemi/src/chkValue.mjs'
 import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
 
 
-// 預設安全：本模組集中處理「綁定位址、token、Host／Origin 檢查、高權限端點開關、操作紀錄設定」。
-// 新增路由時：預設即須 token（無需任何標記）；只有 options.app.public === true 之路由免 token；
-// 高權限路由以 options.app.feature 標示所屬開關（'evaluate'＝任意 JS；'system'＝系統級滑鼠鍵盤與桌面截圖）。
+// 預設安全：本模組集中處理「綁定位址、token、Host／Origin 白名單、高權限端點開關、操作紀錄」之設定。
+// 請求之驗證由關卡負責（genGate.mjs，自有套件 w-serv-gate）。
 
 export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_PORT = 7000
@@ -38,7 +36,6 @@ const AUDIT_KEEP_RANGE = [0, 100]
 
 // token：可印字元（0x21~0x7e，不含空白），16~256 字元
 const TOKEN_RE = /^[\x21-\x7e]{16,256}$/
-const BEARER_RE = /^Bearer[ \t]+([\x21-\x7e]+)$/i
 const ORIGIN_RE = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d{1,5})?$/
 const HOST_HEADER_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i
 const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
@@ -47,15 +44,6 @@ const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1
 // 設定錯誤（拒絕啟動）：code 固定為 SCREENCTL_CONFIG，訊息由呼叫端給（一律非空）
 function configError(msg) {
     return genErr('SCREENCTL_CONFIG', msg)
-}
-
-function sha256(s) {
-    return crypto.createHash('sha256').update(s).digest()
-}
-
-// HTTP 標頭值外圍空白只認 SP／HTAB（RFC 7230 OWS）；String.prototype.trim 連 NBSP 等 Unicode 空白都會剪掉，不可用於標頭
-function ows(s) {
-    return s.replace(/^[ \t]+|[ \t]+$/g, '')
 }
 
 // 清單設定（allowedOrigins、allowedHosts）：陣列或逗號分隔字串；元素型別錯誤即拒絕，不默默丟棄
@@ -104,6 +92,16 @@ function normalizeHostName(x, name) {
 
 // 「未給」：undefined、null、空白字串。未給的選項會往環境變數／預設找（與 host、token 等其他選項一致）
 const isUnset = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '')
+
+// 寫入目標之路徑選項（fdUserData、tokenFile、auditLogFile）：undefined、null 為未給，回傳 undefined；
+// 給了而無效（非字串、空字串、純空白、含 NUL 字元）一律拒絕啟動，不靜默改用預設——使用者以為指定了位置，檔案卻寫到別處。
+// 訊息為 wsemi chkPath 之固定格式，不含輸入值
+function pickPath(v, name) {
+    if (v === undefined || v === null) return undefined
+    const msg = chkPath(v, name, { nonBlank: true })
+    if (msg !== '') throw configError(`refusing to start: ${msg}`)
+    return v
+}
 
 // 開關：布林、數字 0／1，或 1/true/yes/on、0/false/no/off 字串；未給回傳 dflt；其他型別與不認得之值一律拒絕啟動（不默默當成預設）
 function parseSwitch(v, name, dflt = false) {
@@ -170,10 +168,7 @@ export function resolvePort(optPort, envPort) {
  */
 export function resolveUserData(optUserData, envUserData) {
     if (!isUnset(envUserData)) return envUserData
-    if (optUserData === undefined || optUserData === null) return DEFAULT_USER_DATA
-    const msg = chkPath(optUserData, 'fdUserData', { nonBlank: true })
-    if (msg !== '') throw configError(`refusing to start: ${msg}`)
-    return optUserData
+    return pickPath(optUserData, 'fdUserData') ?? DEFAULT_USER_DATA
 }
 
 
@@ -194,18 +189,6 @@ export function isLoopbackHost(host) {
     if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true
     const m = /^::ffff:(.+)$/.exec(h) // IPv4-mapped IPv6
     return !!(m && IPV4_RE.test(m[1]) && m[1].startsWith('127.'))
-}
-
-/**
- * 解析 Host 標頭，回傳小寫之主機名稱（IPv6 保留中括號），格式不合回傳 null
- *
- * @param {String} v Host 標頭值
- * @returns {String|null}
- */
-export function parseHostHeader(v) {
-    if (typeof v !== 'string') return null
-    const m = HOST_HEADER_RE.exec(ows(v))
-    return m ? m[1].toLowerCase() : null
 }
 
 /**
@@ -306,11 +289,14 @@ export function persistToken(file, token, { replace = true, fsApi = fs } = {}) {
  * @param {Object} [env=process.env] 環境變數
  * @param {Object} [ctx={}] 內部用
  * @param {Integer} [ctx.port] 服務 port（決定預設 token 檔名）
- * @returns {Object} 設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostSet, cors
+ * @returns {Object} 設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostCheck, hostSet
  */
 export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     const o = opt && typeof opt === 'object' ? opt : {}
     const e = env || {}
+
+    // 先於讀 token 檔；不論 auditLog 是否關閉都檢查
+    const auditLogFile = trim(pickPath(o.auditLogFile, 'auditLogFile'))
 
     // 設定值之取字串一律經 wsemi trim：只接受字串並去除前後空白；其餘型別（false、null、數字…）回空字串，視為「未給」
     // 綁定位址
@@ -333,7 +319,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
         tokenSource = `env ${ENV_NAMES.token}`
     }
     else {
-        const fileRaw = trim(o.tokenFile) || trim(e[ENV_NAMES.tokenFile])
+        const fileRaw = trim(pickPath(o.tokenFile, 'tokenFile')) || trim(e[ENV_NAMES.tokenFile])
         const fileGiven = fileRaw ? path.resolve(fileRaw) : '' // 一律轉絕對路徑，啟動輸出才指得到實際檔案
         if (fileGiven && fs.existsSync(fileGiven)) {
             try {
@@ -373,10 +359,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
 
     // 操作紀錄：預設開啟，預設檔與 token 檔同目錄；上限與輪替份數可調
     const auditEnabled = pickSwitch(o.auditLog, e[ENV_NAMES.auditLog], 'auditLog', ENV_NAMES.auditLog, true)
-    if (!isUnset(o.auditLogFile) && typeof o.auditLogFile !== 'string') {
-        throw configError('refusing to start: auditLogFile must be a string path') // 非字串不默默當成未給而改用預設位置
-    }
-    const auditFileRaw = trim(o.auditLogFile) || trim(e[ENV_NAMES.auditLogFile])
+    const auditFileRaw = auditLogFile || trim(e[ENV_NAMES.auditLogFile])
     const audit = {
         enabled: auditEnabled,
         file: auditFileRaw ? path.resolve(auditFileRaw) : defaultAuditFile(ctx.port, host),
@@ -421,136 +404,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
         allowedHosts,
         hostCheck: hostSet.size > 0,
         hostSet,
-        cors: allowedOrigins.length > 0 ? { origin: [...allowedOrigins], credentials: false, maxAge: 600 } : false,
     }
-}
-
-
-// 拒絕：回統一格式之錯誤並接管回應；同時把原因碼記在 request.app.denied，供操作紀錄使用（auditLog.buildAuditEntry）
-function deny(request, h, status, code, error, headers = {}) {
-    if (request && request.app && typeof request.app === 'object') request.app.denied = code
-    const res = h.response({ ok: false, error, code, retry: 'never' }).code(status)
-    for (const [k, v] of Object.entries(headers)) res.header(k, v)
-    return res.takeover()
-}
-
-/**
- * 檢查 Authorization 標頭之 Bearer token（定時比較）
- *
- * 兩邊先各自雜湊成等長摘要再 timingSafeEqual，長度與內容皆不影響比較時間；
- * 格式不符時仍做一次比較，避免以回應時間分辨「格式錯」與「值錯」。
- *
- * @param {String} authorization Authorization 標頭值
- * @param {Buffer} expectedDigest 正確 token 之 sha256 摘要
- * @returns {Boolean}
- */
-export function checkBearer(authorization, expectedDigest) {
-    const m = typeof authorization === 'string' ? BEARER_RE.exec(ows(authorization)) : null
-    const given = sha256(m ? m[1] : '')
-    const same = crypto.timingSafeEqual(given, expectedDigest)
-    return !!m && same
-}
-
-/**
- * 建立 Hapi 閘門
- *
- * onRequest（先於路由比對，涵蓋所有請求含 404 與 CORS 預檢）：
- *   - Host 標頭須在白名單（綁迴路時為本機名稱）→ 擋 DNS rebinding
- *   - 帶 Origin 之請求須在 allowedOrigins（預設空＝一律拒絕）→ 擋跨站
- *   - 請求目標不含路徑者（request.path 為空字串）→ 400 VALIDATION，不論有無 token；只看路徑是否為空，其餘請求不受影響
- * onPreAuth（路由比對後，先於 payload 解析與 Joi 驗證）：
- *   - options.app.public === true 之路由（目前僅 GET /health）免 token
- *   - 其餘一律須 Bearer token（預設拒絕，不特別放行任何 method）
- *   - options.app.feature === 'evaluate' 且 evaluate 未開啟 → 403 EVALUATE_DISABLED
- *   - options.app.feature === 'system' 且系統級關閉（enableSystem=false）→ 403 SYSTEM_DISABLED
- * onPreResponse（Hapi 21.4.13 起新增之 Host 格式驗證所需）：Hapi 在 onRequest 之前即以 400 擋下格式不合之 Host，
- *   本套件之 onRequest 執行不到；此處把「Hapi 回 400 且本套件之 Host 判定為拒絕」的請求改為本套件之 403 FORBIDDEN_HOST（契約不變）
- * 每次拒絕都把原因碼記在 request.app.denied（操作紀錄用）
- * 注意：Hapi 內建之 notFound 與 CORS 預檢（OPTIONS）特殊路由不經 onPreAuth（server.ext 於建立後才註冊，
- * 不會重建特殊路由之生命週期；api-security 之預檢測試鎖定此行為）。預檢因此不需 token，且已受 onRequest 的 Origin／Host 檢查；
- * 它只回 CORS 標頭，不執行任何 handler。
- *
- * @param {Object} cfg resolveSecurity 之回傳
- * @returns {{onRequest: Function, onPreAuth: Function, onPreResponse: Function}}
- */
-export function createGate(cfg) {
-    const digest = sha256(cfg.token)
-    const origins = new Set(cfg.allowedOrigins)
-
-    // 原始標頭中某名稱出現幾次：Node 對重複的 Host／Authorization 只留第一個，閘門看不到後者；
-    // 重複本身即為格式異常（前面若有代理，代理與本服務可能各看到不同的值），一律拒絕
-    const rawCount = (request, name) => {
-        const raw = request.raw && request.raw.req && request.raw.req.rawHeaders
-        if (!Array.isArray(raw)) return 0
-        let n = 0
-        for (let i = 0; i < raw.length; i += 2) {
-            if (String(raw[i]).toLowerCase() === name) n++
-        }
-        return n
-    }
-
-    // Host 判定之唯一擁有者（onRequest 與 onPreResponse 共用同一判定，兩處不會各執一詞）：
-    // 回傳拒絕訊息；null＝本套件放行此 Host
-    const hostVerdict = (request) => {
-        if (rawCount(request, 'host') > 1) return 'forbidden: duplicate Host header'
-        if (cfg.hostCheck) {
-            const name = parseHostHeader(request.headers.host)
-            if (name === null || !cfg.hostSet.has(name)) return 'forbidden: Host header is not allowed'
-        }
-        return null
-    }
-
-    const onRequest = (request, h) => {
-        const why = hostVerdict(request)
-        if (why) return deny(request, h, 403, 'FORBIDDEN_HOST', why)
-        // 請求之 Origin 與白名單逐字比對（瀏覽器送出的已是正規化小寫；白名單已於設定時正規化），檢查之值即使用之值
-        const origin = request.headers.origin
-        if (origin !== undefined && !origins.has(String(origin))) {
-            return deny(request, h, 403, 'FORBIDDEN_ORIGIN', 'forbidden: cross-origin requests are not allowed')
-        }
-        // 請求目標不含路徑者回 400，不進路由比對；排在 Host、Origin 判定之後，這兩項之拒絕原因不因此改變
-        if (!isestr(request.path)) {
-            return deny(request, h, 400, 'VALIDATION', 'invalid request target: must include a path')
-        }
-        return h.continue
-    }
-
-    const onPreAuth = (request, h) => {
-        const app = (request.route && request.route.settings && request.route.settings.app) || {}
-        if (app.public === true) return h.continue
-        if (rawCount(request, 'authorization') > 1 || !checkBearer(request.headers.authorization, digest)) {
-            return deny(request, h, 401, 'UNAUTHORIZED', 'unauthorized: missing or invalid Bearer token', { 'www-authenticate': 'Bearer' })
-        }
-        if (app.feature === 'evaluate' && !cfg.evaluate) {
-            return deny(
-                request, h, 403, 'EVALUATE_DISABLED',
-                `forbidden: /chrome/evaluate is disabled; enable it with option "enableEvaluate", env ${ENV_NAMES.enableEvaluate}=1 or "node g.mjs --evaluate"`,
-            )
-        }
-        if (app.feature === 'system' && !cfg.enableSystem) {
-            return deny(
-                request, h, 403, 'SYSTEM_DISABLED',
-                `forbidden: system-level mouse/keyboard/screenshot endpoints are disabled; enable them with option "enableSystem", env ${ENV_NAMES.enableSystem}=1 (or start without "node g.mjs --no-system")`,
-            )
-        }
-        return h.continue
-    }
-
-    // Hapi 21.4.13 起，Host 標頭格式不合 RFC 9112 3.2 者由 Hapi 自身在請求生命週期最前（早於所有 onRequest 擴充）回 400，
-    // 本套件之 onRequest 因此執行不到。此處於回應階段補上：Hapi 以 400 錯誤回應的請求，若依本套件自己之 Host 判定（hostVerdict）
-    // 應拒絕，則改為本套件之 403 FORBIDDEN_HOST 並記 request.app.denied（操作紀錄照常寫一筆）。
-    // 只用公開介面（request.response 之 Boom 狀態、request.headers），不讀 Hapi 私有欄位或錯誤訊息文字；
-    // 本套件判定放行者（含非迴路又未設 allowedHosts 而不檢查 Host 時）維持 Hapi 原回應，不改寫
-    const onPreResponse = (request, h) => {
-        const res = request.response
-        if (!res || !res.isBoom || !res.output || res.output.statusCode !== 400) return h.continue
-        if (request.app && request.app.denied) return h.continue
-        const why = hostVerdict(request)
-        if (!why) return h.continue
-        return deny(request, h, 403, 'FORBIDDEN_HOST', why)
-    }
-
-    return { onRequest, onPreAuth, onPreResponse }
 }
 
 /**
