@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkBearer">checkBearer</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#createGate">createGate</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#parseHostHeader">parseHostHeader</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -50,19 +50,25 @@ import get from 'lodash-es/get.js'
 import genErr from 'wsemi/src/genErr.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import cache from 'wsemi/src/cache.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import { errText } from './util/errText.mjs'
 import { normalizeKey } from './util/keyAlias.mjs'
+import genLane from './util/genLane.mjs'
+import splitKeys from './util/splitKeys.mjs'
 import bkLinux from './backend/bkLinux.mjs'
 import bkWin from './backend/bkWin.mjs'
 import ChromeManager from './chromeManager.mjs'
-import { systemRoute, chromeRoute, lifecycleRoute } from './routeFactory.mjs'
+import genGate from './genGate.mjs'
+import genRouteFactory from './routeFactory.mjs'
 import * as S from './schemas.mjs'
-import { resolvePort, resolveUserData, resolveSecurity, createGate, describeSecurity, persistToken } from './security.mjs'
+import { resolvePort, resolveUserData, resolveSecurity, describeSecurity, persistToken } from './security.mjs'
 import { createAuditLogger, summarizeParams } from './auditLog.mjs'
 
 
-// 系統級路由（滑鼠、鍵盤、桌面截圖）之標記：可由 enableSystem=false 整批關閉（閘門回 403 SYSTEM_DISABLED）
-const SYSTEM_APP = { feature: 'system' }
+const PAGE_BTN = { 1: 'left', 2: 'middle', 3: 'right' }
+const PAGE_SCROLL_STEP = 100
 
 
 /**
@@ -76,17 +82,21 @@ const SYSTEM_APP = { feature: 'system' }
  * 環境變數 `PWDEBUG`（inspector 模式）、`SELENIUM_REMOTE_URL` 不支援（需啟動 Chrome 之 `/chrome/open` 失敗）；啟動失敗之 `error` 為 w-playwright 之固定詞彙
  *
  * 零信任設計：caller 可任意 retry / 中斷 / agent swap，server 維持自洽狀態。所有 chrome lifecycle
- * 透過 ChromeManager 序列化；所有路由經由 routeFactory 統一錯誤處理；所有 payload 經 Joi 驗證。
+ * 透過 ChromeManager 序列化；所有操作經由 routeFactory 限制同時執行數與時限；所有 payload 經 Joi 驗證。
  *
- * 預設安全（1.0.26 之後的版本起；破壞性變更）：
+ * 失敗之回覆一律為 `{ ok: false, error, code, retry }` 加對應之狀態碼：欄位不合與鍵名不認得 400 `VALIDATION`、Chrome 未開啟 503 `CHROME_NOT_OPEN`、
+ * 名額已滿或等候逾時 503 `BUSY`／`QUEUE_TIMEOUT`、停止中 503 `STOPPING`、逾時 504 `TIMEOUT`、其餘操作失敗 500 `UNKNOWN`。
+ * `error` 為固定文字，不帶例外原文（`/chrome/evaluate` 之腳本自己之錯誤除外）；原文見 `logDetail`、`funLog`
+ *
+ * 預設安全（請求之驗證由自有套件 w-serv-gate 負責，每條路由皆宣告誰能使用）：
  * - 只綁 127.0.0.1；綁其他位址須自行提供 token，否則拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）
  * - 除 `GET /health` 外所有端點須 `Authorization: Bearer &lt;token>`（定時比較）。token 未給時啟動自動產生並寫入 token 檔
  * - 預設不開 CORS；Host 標頭須為本機名稱（擋 DNS rebinding）；帶 Origin 之請求預設一律拒絕，可由 `allowedOrigins` 放行白名單
  * - `/chrome/evaluate` 預設關閉（403），須 `enableEvaluate` 顯式開啟
- * - 請求目標不含路徑者（通過 Host／Origin 檢查後）回 400，`code` 為 `VALIDATION`，不論有無 token
- * 新增之安全選項優先序皆為：選項 > 環境變數 > 預設（`port`、`fdUserData` 維持既有之環境變數優先）
+ * - 請求目標不含路徑或無法解析者（通過 Host／Origin 檢查後）回 400，`code` 為 `BAD_REQUEST`，不論有無 token
+ * 安全選項優先序皆為：選項 > 環境變數 > 預設（`port`、`fdUserData` 維持既有之環境變數優先）
  *
- * 操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被閘門拒絕之請求（400／401／403）各記一行 JSON 到紀錄檔。
+ * 操作紀錄（預設開啟）：每次控制動作（系統級 /keyboard、/mouse、/screenshot，與 /chrome/*）與每次被拒絕之請求（400／401／403）各記一行 JSON 到紀錄檔。
  * 內容：時間（ISO）、方法、路徑、來源 IP、狀態碼、耗時、結果（ok／code）、不含機敏內容之參數摘要（座標、鍵名可記；/keyboard/type 與 /chrome/keyboard/type 只記文字長度；
  * /chrome/evaluate 只記 script 長度與 SHA-256；網址去除查詢字串；單一可印字元之按鍵不記字面）；拒絕事件記拒絕原因（denied）。**token、請求本體一律不記**。
  * 紀錄檔超過上限即輪替；寫檔失敗不影響請求（console 警告一次）。可關閉系統級端點（`enableSystem: false`）供只需操控 Chrome 之情境。
@@ -96,18 +106,24 @@ const SYSTEM_APP = { feature: 'system' }
  * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data。選項未給（undefined／null）才使用預設；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）。環境變數為空字串或純空白視為未給；環境變數已給時不檢查選項
  * @param {String} [opt.host='127.0.0.1'] 監聽位址，優先序：opt.host > env SCREENCTL_HOST > 127.0.0.1。非迴路位址（如 0.0.0.0）且未提供 token 時拒絕啟動
  * @param {String} [opt.token] Bearer token（16~256 個可印字元、不含空白），優先序：opt.token > env SCREENCTL_TOKEN > token 檔 > 自動產生（僅迴路位址）。無法以任何值停用驗證
- * @param {String} [opt.tokenFile] token 檔路徑，優先序：opt.tokenFile > env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 `&lt;家目錄>/.w-screenctl/token-&lt;port>`（host 非預設時為 `token-&lt;host>-&lt;port>`；每次啟動重新產生並以暫存檔原子取代）。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL
+ * @param {String} [opt.tokenFile] token 檔路徑，優先序：opt.tokenFile > env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 `&lt;家目錄>/.w-screenctl/token-&lt;port>`（host 非預設時為 `token-&lt;host>-&lt;port>`；每次啟動重新產生並以暫存檔原子取代）。選項未給（undefined／null）才往下一個來源找；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）；已由 opt.token 或 SCREENCTL_TOKEN 給 token 時不使用也不檢查。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL
  * @param {Boolean} [opt.enableEvaluate=false] 是否開啟 `POST /chrome/evaluate`（任意 JS 執行），優先序：opt.enableEvaluate > env SCREENCTL_ENABLE_EVALUATE（1/true/yes/on）> 關閉
  * @param {Boolean} [opt.enableSystem=true] 是否開啟系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`；操控真實桌面），優先序：opt.enableSystem > env SCREENCTL_ENABLE_SYSTEM（0/false/no/off 關閉）> 開啟。關閉時這 7 條端點回 403 `SYSTEM_DISABLED`（須先通過 token 驗證）並記入操作紀錄；`/chrome/*`（含頁面級滑鼠鍵盤）不受影響
  * @param {Boolean} [opt.auditLog=true] 是否寫操作紀錄，優先序：opt.auditLog > env SCREENCTL_AUDIT_LOG > 開啟。關閉時啟動輸出會印警告
- * @param {String} [opt.auditLogFile] 操作紀錄檔路徑，優先序：opt.auditLogFile > env SCREENCTL_AUDIT_LOG_FILE > `&lt;家目錄>/.w-screenctl/audit-&lt;port>.jsonl`（與 token 檔同目錄；host 非預設時為 `audit-&lt;host>-&lt;port>.jsonl`）。檔案於首次寫入才建立；POSIX 為 0600（目錄 0700）。一個紀錄檔請只給一個實例寫入
+ * @param {String} [opt.auditLogFile] 操作紀錄檔路徑，優先序：opt.auditLogFile > env SCREENCTL_AUDIT_LOG_FILE > `&lt;家目錄>/.w-screenctl/audit-&lt;port>.jsonl`（與 token 檔同目錄；host 非預設時為 `audit-&lt;host>-&lt;port>.jsonl`）。選項給了而無效之處置同 tokenFile，不論 auditLog 是否關閉都檢查。檔案於首次寫入才建立；POSIX 為 0600（目錄 0700）。一個紀錄檔請只給一個實例寫入
  * @param {Integer} [opt.auditLogMaxBytes=5242880] 單一紀錄檔上限（位元組，1024~1073741824），優先序：opt.auditLogMaxBytes > env SCREENCTL_AUDIT_LOG_MAX_BYTES。超過即輪替
  * @param {Integer} [opt.auditLogKeep=5] 輪替保留份數（0~100；`audit.jsonl.1` 為最新的舊檔），優先序：opt.auditLogKeep > env SCREENCTL_AUDIT_LOG_KEEP。總量上限約 (keep + 1) × auditLogMaxBytes；0＝不留舊檔
  * @param {Array&lt;String>|String} [opt.allowedOrigins=[]] 允許跨站呼叫之 Origin 白名單（`scheme://host[:port]`，可為陣列或逗號分隔字串，元素須為字串；不接受 `*`、`null`、含路徑者，並正規化成瀏覽器送出之 Origin 表示法），優先序：opt.allowedOrigins > env SCREENCTL_ALLOWED_ORIGINS。預設空＝帶 Origin 之請求一律 403 且不輸出 CORS 標頭
- * @param {Object} [opt.backend] 進階／測試用：以替身取代系統級後端（須提供 screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）；預設依平台使用 bkWin／bkLinux
+ * @param {Integer} [opt.maxConcurrent=10] 頁面截圖、導頁、evaluate 合計之同時執行數（1~4294967295）。頁面輸入、系統級輸入、系統截圖、Chrome 開關四類各一次只執行一個，不受此設定影響。給了而無效者改用預設（以下四項同）
+ * @param {Integer} [opt.maxQueue=50] 每一類操作之等候數（0~4294967295；0 為不等候）；已滿即回 503 `BUSY`
+ * @param {Integer} [opt.queueTimeoutMs=60000] 等候開始執行之最長毫秒數（1~2147483647）；逾時回 503 `QUEUE_TIMEOUT`，該操作不執行
+ * @param {Boolean} [opt.logDetail=false] 伺服端紀錄是否輸出例外原文。原文可能含網址、頁面文字與送出之文字（可能是密碼），只在排查問題時開啟
+ * @param {Function} [opt.funLog] 伺服端紀錄之輸出函數 `(label, safe, detail) => {}`：label 為標籤、safe 為不含原文之摘要、detail 為例外原文；給了即不寫主控台，未給則寫主控台（只輸出摘要，另見 logDetail）
+ * @param {Boolean} [opt.debug=false] 恰為 true 時，maxConcurrent、maxQueue、queueTimeoutMs、logDetail、funLog 給了而無效者各提示一次（不含所給之值）
+ * @param {Object} [opt.backend] 進階／測試用：以替身取代系統級後端（須提供 screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）；預設依平台使用 bkWin／bkLinux。`keyboardType(text, { isLate })` 之 `isLate()` 於時限到期後為 true，分段送出者須於每段之前檢查
  * @param {Object} [opt.chromeManager] 進階／測試用：以替身取代 Chrome 管理器（須提供 isOpen、snapshot、withPage、open、close、shutdown）；預設使用內建 ChromeManager
  * @param {Array&lt;String>|String} [opt.allowedHosts=[]] 額外允許之 Host 標頭主機名稱（例：反向代理之對外名稱），優先序：opt.allowedHosts > env SCREENCTL_ALLOWED_HOSTS。綁迴路位址時另內建 localhost、127.0.0.1、[::1]；綁非迴路位址且未設時不檢查 Host
- * @returns {Promise&lt;Server>} Hapi server 實例
+ * @returns {Promise&lt;Server>} Hapi server 實例。要自加路由者須用 `server.app.gate.route({ …, gate: 'public' })` 或 `gate: 'login'`（須 token）；直接以 `server.route` 加入者一律回 403 `UNDECLARED`。`server.app.gate.table()` 列出全部路由與其宣告
  */
 async function WScreenctl(opt = {}) {
 
@@ -122,42 +138,44 @@ async function WScreenctl(opt = {}) {
 
     // 安全設定須在綁 port 之前解析：設定有誤或不安全（例：綁非迴路位址卻無 token）即拒絕啟動
     const sec = resolveSecurity(opt, process.env, { port })
-    const gate = createGate(sec)
+
+    // 名額與紀錄之選項：給了而無效者改用預設，不拒絕啟動
+    const rd = getOptReader('w-screenctl', opt)
+    const maxConcurrent = rd.int('maxConcurrent', 10, { use: 'count', min: 1 }, 'an integer from 1 to 4294967295')
+    const maxQueue = rd.int('maxQueue', 50, { use: 'count' }, 'an integer from 0 to 4294967295')
+    const queueTimeoutMs = rd.int('queueTimeoutMs', 60000, { use: 'timer', min: 1 }, 'an integer from 1 to 2147483647')
+    const logDetail = rd('logDetail', false, isbol, 'a boolean', 'false')
+    const funLog = rd('funLog', undefined, isfun, 'a function', 'console')
+
+    const gate = genGate(sec, { logDetail, funLog })
 
     // opt.chromeManager：進階／測試用，以替身取代 Chrome 管理器（isOpen、snapshot、withPage、open、close、shutdown），測試才不必啟動 Chrome
-    const chromeManager = get(opt, 'chromeManager', null) || new ChromeManager()
+    const chromeManager = get(opt, 'chromeManager', null) || new ChromeManager({ logDetail, funLog })
 
     // ── Hapi 伺服器 ──────────────────────────────────────────
-
-    // 統一 Joi 失敗響應，符合 { ok, error, retry } 契約
-    const validationFailAction = (req, h, err) => h.response({
-        ok: false,
-        error: err.message,
-        code: 'VALIDATION',
-        retry: 'never',
-    }).code(400).takeover()
 
     const server = Hapi.server({
         port,
         host: sec.host,
-        // 來源位址於請求建立時即取下：Hapi 21.4.13 起 Host 格式不合者在所有 onRequest 擴充之前即被擋下（本套件之 auditIp 擴充執行不到），
+        // 來源位址於請求建立時即取下：Host 格式不合者由 hapi 在所有 onRequest 擴充之前即擋下（下方之 auditIp 執行不到），
         // 該類請求之操作紀錄仍須記得來源位址（客戶端中途斷線後 socket 位址即不可得）
         info: { remote: true },
         routes: {
-            cors: sec.cors, // 預設 false（不輸出任何 CORS 標頭）；僅 allowedOrigins 非空時啟用白名單
             payload: { maxBytes: 10 * 1024 * 1024 },
-            validate: { failAction: validationFailAction },
+            validate: {
+                failAction: (req, h, err) => {
+                    throw gate.genFail('VALIDATION', 400, err.message) // Joi 之訊息只含欄位名與規則，不含輸入值
+                },
+            },
         },
     })
 
-    // 預設拒絕：所有已註冊路由皆須 token（免 token 者須顯式標 options.app.public）；
-    // Host／Origin 檢查涵蓋一切請求。Hapi 內建之 notFound 與 CORS 預檢特殊路由不經 onPreAuth（只回 404／CORS 標頭，不執行 handler）
-    // 操作紀錄：onPreHandler（驗證之後）取不含機敏內容之參數摘要；response 事件（涵蓋被閘門攔下之請求）寫一行 JSONL。
+    // 操作紀錄：onPreHandler（驗證之後）取不含機敏內容之參數摘要；response 事件（涵蓋被關卡拒絕之請求）寫一行 JSONL。
     // 紀錄器內任何失敗都不丟出（不得影響請求）
     // redact：目前的 token 全文，寫檔前自整行清除（不論它經由哪個載體進到紀錄項）
     const audit = sec.audit.enabled ? createAuditLogger({ ...sec.audit, redact: [sec.token] }) : null
     if (audit) {
-        // 來源位址須在請求一開始就取下（須先於閘門之 onRequest 註冊，否則被閘門接管之請求不會執行到）：客戶端中途斷線後 socket 位址即不可得
+        // 來源位址須在請求一開始就取下（須先於 gate.attach 註冊，否則被關卡拒絕之請求不會執行到）：客戶端中途斷線後 socket 位址即不可得
         server.ext('onRequest', (request, h) => {
             try {
                 request.app.auditIp = request.info.remoteAddress
@@ -167,12 +185,8 @@ async function WScreenctl(opt = {}) {
         })
     }
 
-    // 預設拒絕：所有已註冊路由皆須 token（免 token 者須顯式標 options.app.public）；
-    // Host／Origin 檢查涵蓋一切請求。Hapi 內建之 notFound 與 CORS 預檢特殊路由不經 onPreAuth（只回 404／CORS 標頭，不執行 handler）
-    server.ext('onRequest', gate.onRequest)
-    server.ext('onPreAuth', gate.onPreAuth)
-    // Hapi 21.4.13 起先於 onRequest 擋下格式不合之 Host（400）：於回應階段改為本套件之 403 FORBIDDEN_HOST（契約不變）
-    server.ext('onPreResponse', gate.onPreResponse)
+    // 關卡：Host、Origin、權杖、功能開關之驗證，以及全部失敗之回覆；沒有經 gate.route 宣告之路由一律拒絕
+    gate.attach(server)
 
     if (audit) {
         server.ext('onPreHandler', (request, h) => {
@@ -182,18 +196,45 @@ async function WScreenctl(opt = {}) {
             catch {}
             return h.continue
         })
-        server.events.on('response', (request) => audit.record(request))
+        server.events.on('response', (request) => audit.record(request, gate.resultOf(request)))
     }
 
-    const validate = (payload) => ({ payload, failAction: validationFailAction })
+    // 名額：避免單一呼叫端占用整個服務。五類互不影響，每個伺服器實例各一組
+    const genOne = (n) => genLane({ maxConcurrent: n, maxQueue, queueTimeoutMs })
+    const lanes = {
+        lifecycle: genOne(1), // ChromeManager 內已依序，此處限制等候數與等候時間；停止程序之 shutdown() 不經此名額
+        pageInput: genOne(1), // 同一頁只有一組滑鼠與鍵盤，多步操作不可被插入
+        page: genOne(maxConcurrent), // 不與頁面輸入排在一起：evaluate 可能正在等待一次點擊
+        systemInput: genOne(1), // 整台機器只有一組滑鼠與鍵盤
+        systemScreenshot: genOne(1), // 每次起一個外部程式並寫暫存檔；不與系統輸入排在一起，長文字輸入中仍可截圖觀察
+    }
+    // 停止時等候者立即得 503，執行中者照常做完；其後送來之操作於關閉 Chrome 期間亦得 503，伺服器停止接收後則連線被拒。再次啟動時重新開放。
+    // 停止程序於一開始即呼叫（見 gracefulShutdown），onPreStop 給直接呼叫 server.stop() 者；重複呼叫沒有副作用
+    const stopLanes = () => Object.values(lanes).forEach((lane) => lane.stop())
+    server.ext('onPreStop', stopLanes)
+    server.ext('onPreStart', () => Object.values(lanes).forEach((lane) => lane.open()))
+
+    const { genOp, genPageOp } = genRouteFactory(gate, chromeManager)
+
+    // 一條路由之定義；access 為誰能使用（見 genGate）
+    const genRoute = (method, path, access, handler, payload) => ({
+        method,
+        path,
+        gate: access,
+        options: {
+            cors: { maxAge: 600, credentials: false }, // 只在 allowedOrigins 非空時才輸出 CORS 標頭
+            ...(payload ? { validate: { payload } } : {}),
+        },
+        handler,
+    })
+    const EVALUATE = { can: 'evaluate' } // 任意 JS 執行，預設關閉
+    const SYSTEM = { can: 'system' } // 操控真實桌面，可由 enableSystem=false 整批關閉
 
     // ─── Chrome 生命週期路由 ────────────────────────────────
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/open',
-        options: { validate: validate(S.schemaChromeOpen) },
-        handler: lifecycleRoute('chrome/open', async (p) => {
+    gate.route([
+
+        genRoute('POST', '/chrome/open', 'login', genOp('chrome/open', lanes.lifecycle, async (p) => {
             const r = await chromeManager.open({
                 url: p.url,
                 mode: p.mode,
@@ -203,208 +244,136 @@ async function WScreenctl(opt = {}) {
                 opt: p.opt || {}, // opt 含 headless（預設 true）/ disableGpu / disableSandbox / deviceScaleFactor，透傳給 launch
             })
             return { ok: true, ...r }
-        }),
-    })
+        }), S.schemaChromeOpen),
 
-    server.route({
-        method: 'GET',
-        path: '/chrome',
-        handler: () => chromeManager.snapshot(),
-    })
+        genRoute('GET', '/chrome', 'login', () => chromeManager.snapshot()),
 
-    server.route({
-        method: 'DELETE',
-        path: '/chrome',
-        handler: lifecycleRoute('chrome/delete', async () => {
+        genRoute('DELETE', '/chrome', 'login', genOp('chrome/delete', lanes.lifecycle, async () => {
             const r = await chromeManager.close()
             return { ok: true, ...r }
-        }),
-    })
+        })),
+
+    ])
 
     // ─── Chrome 頁面操作 ────────────────────────────────────
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/screenshot',
-        handler: chromeRoute('chrome/screenshot', chromeManager, async (inst) => {
-            const buf = await inst.page.screenshot({ fullPage: false, timeout: 5000 })
+    gate.route([
+
+        genRoute('POST', '/chrome/screenshot', 'login', genPageOp('chrome/screenshot', lanes.page, async (page) => {
+            const buf = await page.screenshot({ fullPage: false, timeout: 5000 })
             return { ok: true, image: buf.toString('base64'), format: 'png' }
-        }),
-    })
+        })),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/navigate',
-        options: { validate: validate(S.schemaChromeNavigate) },
-        handler: chromeRoute('chrome/navigate', chromeManager, async (inst, p) => {
-            // goto 失敗直接 throw 給 chromeRoute → errResponse 統一處理（含 retry hint）
-            await inst.page.goto(p.url, { waitUntil: 'commit', timeout: 15000 })
-            return { ok: true, url: inst.page.url() }
-        }),
-    })
+        genRoute('POST', '/chrome/navigate', 'login', genPageOp('chrome/navigate', lanes.page, async (page, p) => {
+            await page.goto(p.url, { waitUntil: 'commit', timeout: 15000 })
+            return { ok: true, url: page.url() }
+        }), S.schemaChromeNavigate),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/evaluate',
-        // app.feature='evaluate'：高權限端點（任意 JS 執行），預設關閉，由閘門於驗證 token 後、payload 解析前擋下（403）
-        options: { validate: validate(S.schemaChromeEvaluate), app: { feature: 'evaluate' } },
-        handler: chromeRoute('chrome/evaluate', chromeManager, async (inst, p) => {
-            // timeout 與 script 錯誤都 throw 出去給 chromeRoute → errResponse 統一分類
-            // 逾時經 wsemi pmTimeout（5 秒）：Error 訊息為 `evaluate timeout[5000ms]`、code 為 'TIMEOUT'，被 errClassify 歸為 retry: 'after_1s'；
-            // page.evaluate 先完成即清除計時器。頁內腳本無法取消，逾時後仍可能在頁內續跑（與修前相同）
-            const result = await pmTimeout(Promise.resolve(inst.page.evaluate(p.script)), 5000, { label: 'evaluate' })
+        // 逾時（5 秒）之訊息為 `evaluate timeout[5000ms]`；頁內腳本無法取消，逾時後仍可能在頁內續跑
+        genRoute('POST', '/chrome/evaluate', EVALUATE, genPageOp('chrome/evaluate', lanes.page, async (page, p) => {
+            const result = await pmTimeout(Promise.resolve(page.evaluate(p.script)), 5000, { label: 'evaluate' })
             return { ok: true, result }
-        }),
-    })
+        }, { isScript: true }), S.schemaChromeEvaluate),
+
+    ])
 
     // ─── Chrome 頁面級輸入 ──────────────────────────────────
 
-    const PAGE_BTN = { 1: 'left', 2: 'middle', 3: 'right' }
+    gate.route([
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/mouse/click',
-        options: { validate: validate(S.schemaChromeMouseClick) },
-        handler: chromeRoute('chrome/mouse/click', chromeManager, async (inst, p) => {
-            await inst.page.mouse.click(p.x, p.y, { button: PAGE_BTN[p.button] })
+        genRoute('POST', '/chrome/mouse/click', 'login', genPageOp('chrome/mouse/click', lanes.pageInput, async (page, p) => {
+            await page.mouse.click(p.x, p.y, { button: PAGE_BTN[p.button] })
             return { ok: true }
-        }),
-    })
+        }), S.schemaChromeMouseClick),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/mouse/dblclick',
-        options: { validate: validate(S.schemaChromeMouseDblClick) },
-        handler: chromeRoute('chrome/mouse/dblclick', chromeManager, async (inst, p) => {
-            await inst.page.mouse.dblclick(p.x, p.y)
+        genRoute('POST', '/chrome/mouse/dblclick', 'login', genPageOp('chrome/mouse/dblclick', lanes.pageInput, async (page, p) => {
+            await page.mouse.dblclick(p.x, p.y)
             return { ok: true }
-        }),
-    })
+        }), S.schemaChromeMouseDblClick),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/mouse/drag',
-        options: { validate: validate(S.schemaChromeMouseDrag) },
-        handler: chromeRoute('chrome/mouse/drag', chromeManager, async (inst, p) => {
-            const btn = PAGE_BTN[p.button]
-            await inst.page.mouse.move(p.fromX, p.fromY)
-            await inst.page.mouse.down({ button: btn })
-            await inst.page.mouse.move(p.toX, p.toY)
-            await inst.page.mouse.up({ button: btn })
+        genRoute('POST', '/chrome/mouse/drag', 'login', genPageOp('chrome/mouse/drag', lanes.pageInput, async (page, p, step) => {
+            const button = PAGE_BTN[p.button]
+            await page.mouse.move(p.fromX, p.fromY)
+            if (step.isLate()) return
+            step.setRelease(() => page.mouse.up({ button })) // 呼叫 down 之前登記：down 自己失敗或沒有完成時也要放開
+            await page.mouse.down({ button })
+            if (step.isLate()) return
+            await page.mouse.move(p.toX, p.toY)
+            if (step.isLate()) return
+            await page.mouse.up({ button })
+            step.setRelease(null)
             return { ok: true }
-        }),
-    })
+        }), S.schemaChromeMouseDrag),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/mouse/scroll',
-        options: { validate: validate(S.schemaChromeMouseScroll) },
-        handler: chromeRoute('chrome/mouse/scroll', chromeManager, async (inst, p) => {
-            const step = 100
-            const deltas = {
-                up: [0, -step * p.amount],
-                down: [0, step * p.amount],
-                left: [-step * p.amount, 0],
-                right: [step * p.amount, 0],
-            }
-            const [dx, dy] = deltas[p.direction]
-            await inst.page.mouse.move(p.x, p.y)
-            await inst.page.mouse.wheel(dx, dy)
+        genRoute('POST', '/chrome/mouse/scroll', 'login', genPageOp('chrome/mouse/scroll', lanes.pageInput, async (page, p, step) => {
+            const dist = PAGE_SCROLL_STEP * p.amount
+            const [dx, dy] = { up: [0, -dist], down: [0, dist], left: [-dist, 0], right: [dist, 0] }[p.direction]
+            await page.mouse.move(p.x, p.y)
+            if (step.isLate()) return
+            await page.mouse.wheel(dx, dy)
             return { ok: true }
-        }),
-    })
+        }), S.schemaChromeMouseScroll),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/keyboard/key',
-        options: { validate: validate(S.schemaChromeKeyboardKey) },
-        handler: chromeRoute('chrome/keyboard/key', chromeManager, async (inst, p) => {
-            await inst.page.keyboard.press(p.keys)
+        genRoute('POST', '/chrome/keyboard/key', 'login', genPageOp('chrome/keyboard/key', lanes.pageInput, async (page, p, step) => {
+            // 組合鍵按到一半失敗時，已按下之各鍵不會自行放開。依序逐鍵放開，遇第一個失敗即停：
+            // 不認得之鍵名必在此失敗，其後各鍵從未按下，不使頁面收到沒有按下之鍵之 keyup
+            step.setRelease(async (isOver) => {
+                for (const k of splitKeys(p.keys)) {
+                    if (isOver()) return
+                    await page.keyboard.up(k)
+                }
+            })
+            await page.keyboard.press(p.keys)
             return { ok: true }
-        }),
-    })
+        }), S.schemaChromeKeyboardKey),
 
-    server.route({
-        method: 'POST',
-        path: '/chrome/keyboard/type',
-        options: { validate: validate(S.schemaChromeKeyboardType) },
-        handler: chromeRoute('chrome/keyboard/type', chromeManager, async (inst, p) => {
-            await inst.page.keyboard.type(p.text)
+        genRoute('POST', '/chrome/keyboard/type', 'login', genPageOp('chrome/keyboard/type', lanes.pageInput, async (page, p) => {
+            await page.keyboard.type(p.text)
             return { ok: true }
-        }),
-    })
+        }), S.schemaChromeKeyboardType),
+
+    ])
 
     // ─── 系統級控制 ─────────────────────────────────────────
 
-    server.route({
-        method: 'POST',
-        path: '/screenshot',
-        options: { validate: validate(S.schemaSystemScreenshot), app: SYSTEM_APP },
-        handler: systemRoute('screenshot', async (p) => {
+    gate.route([
+
+        genRoute('POST', '/screenshot', SYSTEM, genOp('screenshot', lanes.systemScreenshot, async (p) => {
             const image = await backend.screenshot(p.region || null)
             return { ok: true, image, format: 'png' }
-        }),
-    })
+        }), S.schemaSystemScreenshot),
 
-    server.route({
-        method: 'POST',
-        path: '/mouse/click',
-        options: { validate: validate(S.schemaSystemMouseClick), app: SYSTEM_APP },
-        handler: systemRoute('mouse/click', async (p) => {
+        genRoute('POST', '/mouse/click', SYSTEM, genOp('mouse/click', lanes.systemInput, async (p) => {
             await backend.mouseClick(p.x, p.y, p.button)
             return { ok: true }
-        }),
-    })
+        }), S.schemaSystemMouseClick),
 
-    server.route({
-        method: 'POST',
-        path: '/mouse/dblclick',
-        options: { validate: validate(S.schemaSystemMouseDblClick), app: SYSTEM_APP },
-        handler: systemRoute('mouse/dblclick', async (p) => {
+        genRoute('POST', '/mouse/dblclick', SYSTEM, genOp('mouse/dblclick', lanes.systemInput, async (p) => {
             await backend.mouseDblClick(p.x, p.y)
             return { ok: true }
-        }),
-    })
+        }), S.schemaSystemMouseDblClick),
 
-    server.route({
-        method: 'POST',
-        path: '/mouse/drag',
-        options: { validate: validate(S.schemaSystemMouseDrag), app: SYSTEM_APP },
-        handler: systemRoute('mouse/drag', async (p) => {
+        genRoute('POST', '/mouse/drag', SYSTEM, genOp('mouse/drag', lanes.systemInput, async (p) => {
             await backend.mouseDrag(p.fromX, p.fromY, p.toX, p.toY, p.button)
             return { ok: true }
-        }),
-    })
+        }), S.schemaSystemMouseDrag),
 
-    server.route({
-        method: 'POST',
-        path: '/mouse/scroll',
-        options: { validate: validate(S.schemaSystemMouseScroll), app: SYSTEM_APP },
-        handler: systemRoute('mouse/scroll', async (p) => {
+        genRoute('POST', '/mouse/scroll', SYSTEM, genOp('mouse/scroll', lanes.systemInput, async (p) => {
             await backend.mouseScroll(p.x, p.y, p.direction, p.amount)
             return { ok: true }
-        }),
-    })
+        }), S.schemaSystemMouseScroll),
 
-    server.route({
-        method: 'POST',
-        path: '/keyboard/key',
-        options: { validate: validate(S.schemaSystemKeyboardKey), app: SYSTEM_APP },
-        handler: systemRoute('keyboard/key', async (p) => {
+        genRoute('POST', '/keyboard/key', SYSTEM, genOp('keyboard/key', lanes.systemInput, async (p) => {
             await backend.keyboardKey(normalizeKey(p.keys))
             return { ok: true }
-        }),
-    })
+        }), S.schemaSystemKeyboardKey),
 
-    server.route({
-        method: 'POST',
-        path: '/keyboard/type',
-        options: { validate: validate(S.schemaSystemKeyboardType), app: SYSTEM_APP },
-        handler: systemRoute('keyboard/type', async (p) => {
-            await backend.keyboardType(p.text)
+        genRoute('POST', '/keyboard/type', SYSTEM, genOp('keyboard/type', lanes.systemInput, async (p, step) => {
+            await backend.keyboardType(p.text, { isLate: step.isLate })
             return { ok: true }
-        }),
-    })
+        }), S.schemaSystemKeyboardType),
+
+    ])
 
     // ─── 健康檢查（30s cache） ───────────────────────────────
 
@@ -429,22 +398,19 @@ async function WScreenctl(opt = {}) {
     }
     const getHealthMemory = () => healthCache.getProxy('memory', { fun: queryHealthMemory, inputs: [], timeExpired: HEALTH_TTL })
 
-    // 唯一免 token 之路由（app.public）；仍受 Host／Origin 檢查
-    server.route({
-        method: 'GET',
-        path: '/health',
-        options: { app: { public: true } },
-        handler: async () => {
-            const memory = await getHealthMemory().catch(() => null)
-            return {
-                status: 'ok',
-                platform: process.platform,
-                chrome: chromeManager.snapshot().state,
-                uptime: process.uptime(),
-                memory,
-            }
-        },
-    })
+    // 唯一免 token 之路由；仍受 Host／Origin 檢查
+    gate.route(genRoute('GET', '/health', 'public', async () => {
+        const memory = await getHealthMemory().catch(() => null)
+        return {
+            status: 'ok',
+            platform: process.platform,
+            chrome: chromeManager.snapshot().state,
+            uptime: process.uptime(),
+            memory,
+        }
+    }))
+
+    server.app.gate = { route: gate.route, table: gate.table }
 
     await server.start()
 
@@ -485,6 +451,8 @@ async function WScreenctl(opt = {}) {
     // ─── Graceful shutdown ──────────────────────────────────
     //
     // 順序設計：
+    //   0. 名額先停：等候者與其後送來之操作立即得 503 STOPPING，關閉 Chrome 期間（可達數十秒）不再開始任何操作；
+    //      執行中者照常做完。/health、GET /chrome 不需名額，照常回覆
     //   1. chromeManager.shutdown() 先：拒新 enqueue + 排空既有 + 關 chromium
     //      （若直接 server.stop 先，正在 launch 的 chromium 會變孤兒）
     //   2. server.stop() 後：拒新 HTTP 連線 + 等 in-flight 完成
@@ -495,6 +463,7 @@ async function WScreenctl(opt = {}) {
     async function gracefulShutdown(signal) {
         if (shuttingDown) return
         shuttingDown = true
+        stopLanes()
         console.log(`[${signal}] shutting down...`)
 
         const hardKillTimer = setTimeout(() => {
@@ -544,7 +513,7 @@ export default WScreenctl
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 12:04:52 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Dec 25 2026 01:27:57 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
