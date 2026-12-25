@@ -384,6 +384,25 @@ describe('api-security-g：node g.mjs', function() {
         await assertPortFree(port)
     })
 
+    it('請求本體之後還有不合語法之內容者,回 400 而服務照常(由 w-serv-gate 1.0.2 提供)', async () => {
+        const port = 8770
+        const fTok = path.join(fdTmp, 'g9.token')
+        const h = runG({ name: 'g9', env: { PORT: String(port), SCREENCTL_TOKEN_FILE: fTok } })
+        await waitUp(port, h)
+        const tok = fs.readFileSync(fTok, 'utf8').trim()
+        const head = ['POST /mouse/click HTTP/1.1', `Host: 127.0.0.1:${port}`, `Authorization: Bearer ${tok}`, 'Content-Type: application/json', 'Connection: close']
+        //不送合法之操作內容: 兩種皆於進入操作前即失敗
+        for (const body of ['{"x":"中文內容"', '{"x":"中文"}']) {
+            for (let i = 0; i < 5; i++) {
+                const r = await rawSocket({ port, text: `${[...head, `Content-Length: ${body.length}`].join('\r\n')}\r\n\r\n${body}\r\n\r\n` })
+                assert.equal(r.status, 400, r.text)
+            }
+        }
+        assert.equal((await rawRequest({ port, path: '/health' })).status, 200)
+        assert.deepEqual([h.child.exitCode, h.child.signalCode], [null, null], h.stderr())
+        await stop(h)
+    })
+
     it('旗標錯誤 → 退出碼 2 並印出用法；--help → 退出碼 0', async () => {
         const bad = runG({ name: 'g7', args: ['--bogus'] })
         assert.equal((await bad.exited).code, 2)

@@ -1,13 +1,13 @@
 # 現況(state)
 
-只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(分檔 `rulebook_server.md`);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2026-12-25.`package.json` 版本 1.0.107;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.123、`w-playwright` ^1.0.17、`w-serv-gate` ^1.0.1、`wsemi` ^1.9.126;**不依賴 `playwright`**.標[晚於 1.0.107]者為該版之後之改動.
+只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(分檔 `rulebook_server.md`);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2026-12-26.`package.json` 版本 1.0.108;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.123、`w-playwright` ^1.0.17、`w-serv-gate` ^1.0.2、`wsemi` ^1.9.127;**不依賴 `playwright`**.標[晚於 1.0.107]者為該版之後之改動.
 
 ## 功能狀態
 
 | 功能 | 狀態 | 規則帳本 | 測試檔 | 已知缺口/待辦 |
 |---|---|---|---|---|
 | Chrome 生命週期(`/chrome/open`、`GET/DELETE /chrome`)、頁面操作(截圖、導頁、evaluate、頁面級滑鼠鍵盤) | 完成 | LANE-01、LIMIT-01 | `chromeManager`、`chromeRss`、`routeFactory`、`bootRoutes`、`api-lanes`;`momo.e2e`(有頭＋外網,預設略過) | — |
-| 請求之關卡(w-serv-gate):Host、Origin、token、功能開關與失敗之回覆由單一出口負責;20 條路由逐條宣告權限,沒有宣告者 403 `UNDECLARED`;自加路由經 `server.app.gate.route` | 完成[晚於 1.0.107];破壞性,README〈Breaking changes(1.0.107 之後的版本起)〉 | GATE-01、GATE-02 | `api-permissions`、`bootRoutes`、`api-security` | — |
+| 請求之關卡(w-serv-gate):Host、Origin、token、功能開關與失敗之回覆由單一出口負責;20 條路由逐條宣告權限,沒有宣告者 403 `UNDECLARED`;自加路由經 `server.app.gate.route`;請求本體之後還有不合語法之內容者,回 400 而服務照常[晚於 1.0.108] | 完成[晚於 1.0.107];破壞性,README〈Breaking changes(1.0.107 之後的版本起)〉 | GATE-01、GATE-02 | `api-permissions`、`bootRoutes`、`api-security`、`api-security-g` | — |
 | 失敗之分類與回覆:操作失敗回 4xx／5xx(不再 HTTP 200),`error` 為固定文字、不含例外原文(evaluate 腳本之錯誤例外);原文只在明示開啟 `logDetail` 或給 `funLog` 時進伺服端紀錄 | 完成[晚於 1.0.107];破壞性,同上 | FAIL-01 | `unit-failInfo`、`routeFactory`、`api-failures` | 所依賴之 Playwright、w-mousekey 文字須於升級時重查(帳本列表);w-mousekey 之鍵名錯誤沒有 `code`,只能比對文字開頭 |
 | 同時執行與等候:五類名額,等候數與等候時間有上限(`maxConcurrent` 10、`maxQueue` 50、`queueTimeoutMs` 60000);停止程序一開始即停止全部名額,關閉 Chrome 期間不再開始任何操作 | 完成[晚於 1.0.107] | LANE-01、OPT-01 | `unit-genLane`、`api-lanes` | 停止時執行中者至多再等 10 秒,不能設定 |
 | 各操作之整體時限,到期 504;頁面拖曳與組合鍵於失敗或到期時補做放開(組合鍵依所送之 `keys` 逐鍵放開) | 完成[晚於 1.0.107] | LIMIT-01 | `unit-genLane`、`unit-splitKeys`、`api-lanes`、`unit-bkLinux` | 到期只表示不再等待,已送出之動作無法收回;系統級操作由外部程式執行,`w-mousekey` 未給時限,本套件無法終止它;系統級之拖曳與組合鍵無從補做放開;組合鍵之補做放開,自動測試以等價之記錄替身驗;另以 playwright-core 之鍵盤類別(不起瀏覽器)核對過一次,現行之逐鍵放開未以真瀏覽器實測 |
@@ -38,6 +38,8 @@
 | 計時器相關測試(事件同步;2026-10-30 tm-screenctl) | 完成:`api-audit`(32 個 sleep／輪詢站點→0)、`api-security-g`(`waitUp` 競爭子行程 exit、稽核落檔改 `fs.watch`、否定窗改後續請求界定)、`chromeManager`(queue 閘門、`_withDeadline` 補清計時器斷言)、`momo.e2e`(`sleep(5000)`→`readyState` 與截圖非空白之條件式重試);負載試驗工具 `test/tools/loadTrial.mjs`、`loadPreload.mjs`(整份複製自 wsemi 1.9.33 `test/tools/`,與 wsemi 版位元組全等,環境變數 `WSEMI_LT_*`,不退出失敗鍵 `(mocha did not exit)`,`--run-max` 預設 900 秒;已以本套件用法實跑);測試輔助 `respTap.mjs`、`fileWait.mjs` | TM-01~TM-08 | `api-audit`、`api-security-g`、`chromeManager`、`momo.e2e` | 沒有新增 `opt.onTrace`(稽核寫入器同步且無計時器,src 零改動);已知限制:計時器遲發之重複寫入僅由「收尾」總量守恆案抓,稽核寫入器若改非同步須先加 src 觀察回調;`momo.e2e` 有頭＋外網(預設略過),不納入負載試驗 |
 
 ## 最近一次驗證
+
+2026-12-26(升級 `w-serv-gate` 至 1.0.2、`wsemi` 至 1.9.127;`src` 未改):全套 `npm test` **760 passing / 8 pending / 0 failing**,pending 名單未變;`api-security-g` 新增一案,配 1.0.1 之關卡為紅、配 1.0.2 為綠.
 
 2026-12-24(gs1531,改用 `w-serv-gate`、失敗之狀態碼與固定文字、名額與時限;`dist/`、`docs/` 未重建):
 
