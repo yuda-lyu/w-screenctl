@@ -251,13 +251,17 @@ describe('api-failures：失敗之回覆與紀錄', function() {
             }
         })
 
-        it('F6 關閉失敗、啟動失敗後之 GET /chrome：lastError 為固定文字；原文不進回覆與主控台', async () => {
-            const { ask } = await open()
+        it('F6 關閉失敗 → 500 CLOSE_FAILED；關閉失敗、啟動失敗後之 GET /chrome：lastError 為固定文字；原文不進回覆與主控台', async () => {
+            const { ask, entries } = await open()
             assert.equal((await ask({ method: 'POST', path: '/chrome/open', body: {} })).json.ok, true)
             onClose = () => Promise.reject(new Error(`${SECRET} close`))
-            const c = await H.captureConsole(() => ask({ method: 'DELETE', path: '/chrome' }))
-            assert.deepEqual([c.r.status, c.r.json], [200, { ok: true, closed: true }])
-            assert.ok(!c.out.includes(SECRET))
+            entries()
+            for (const label of ['關閉失敗', '再次關閉']) {
+                const c = await H.captureConsole(() => ask({ method: 'DELETE', path: '/chrome' }))
+                assert.deepEqual([c.r.status, c.r.json], [500, fail('CLOSE_FAILED', 'failed to close chrome')], label)
+                assert.ok(!c.out.includes(SECRET), label)
+                assert.deepEqual(entries().map((e) => [e.path, e.status, e.ok, e.code]), [['/chrome', 500, false, 'CLOSE_FAILED']], label)
+            }
             assert.deepEqual((await ask({ path: '/chrome' })).json, { state: 'closed', lastError: 'close_failed: the operation failed' })
 
             onLaunch = () => Promise.reject(new Error(`${SECRET} launch`))
@@ -404,11 +408,13 @@ describe('api-failures：失敗之回覆與紀錄', function() {
                 await ask({ method: 'POST', path: '/chrome/open', body: { url: 'https://example.com/' } }),
                 await ask({ method: 'DELETE', path: '/chrome' }),
             ])
-            assert.deepEqual([r.map((x) => x.status), r[0].json.gotoError, calls.length], [[200, 200], 'the operation failed', 0])
-            assert.deepEqual(logs2.map(([l, s, d]) => [l, s, d.message]), [
+            assert.deepEqual([r.map((x) => x.status), r[0].json.gotoError, calls.length], [[200, 500], 'the operation failed', 0])
+            assert.deepEqual(logs2.slice(0, 2).map(([l, s, d]) => [l, s, d.message]), [
                 ['[w-screenctl] goto failed', { reason: 'the operation failed' }, SECRET],
                 ['[w-screenctl] context.close failed; chromium may leak', { reason: 'the operation failed' }, `${SECRET} close`],
             ])
+            // 其後為 DELETE 本身之 500，與其他操作之失敗同一種紀錄
+            assert.deepEqual(logs2.slice(2).map(([l, s, d]) => [l, s.kind, s.status, d.message]), [[LABEL, 'CLOSE_FAILED', 500, 'failed to close chrome']])
         }
         finally {
             restore()

@@ -87,12 +87,23 @@ await server.stop({ timeout: 5000 })
 
 1.0.108 之後的版本起：請求本體之後還有不合語法之內容者，回 400 而服務照常（由 `w-serv-gate` 1.0.2 提供）。使用端不必改。
 
+### Breaking changes（1.0.112 之後的版本起）
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | `DELETE /chrome` 關閉失敗，或逾 35 秒仍未關完時，回 200 `ok: true`、`closed: true` | 回 500 `ok: false`、`code: "CLOSE_FAILED"`、`error: "failed to close chrome"`、`retry: "never"` | 收到 `CLOSE_FAILED` 表示 Chrome 可能仍在執行：可再送一次 `DELETE /chrome` 繼續等，或在主機上處理該行程 |
+| 2 | 承上，之後再送 `DELETE /chrome` 回 `ok: true`、`closed: false`；`POST /chrome/open` 啟動逾時而晚到之 Chrome 尚未關完者相同 | 繼續等同一次關閉：已關完者回 `closed: true`，否則仍為 `CLOSE_FAILED`；`POST /chrome/open` 成功後重新計算 | 不必改 |
+| 3 | 關閉超過 5 秒但在 35 秒內完成者，`GET /chrome` 仍帶 `lastError: "close_failed: …"` | 不帶 | 不必改 |
+| 4 | 同一行程有多個實例時，收到停止訊號或呼叫 `gracefulShutdown()`，最先完成者即結束行程，其他實例之 Chrome 可能未關閉 | 執行中之實例全部停止（或各自逾 60 秒）後才結束；呼叫其中一個之 `gracefulShutdown()` 亦停止其他執行中之實例；`[<訊號>] shutting down...` 只印一行 | 只要停止其中一個者改用 `server.stop()`（不關閉 Chrome，不結束行程） |
+| 5 | 調降 `auditLogKeep` 後刪不掉超出之舊檔時，該筆操作紀錄遺失，且不再重試刪除 | 紀錄照常寫入；警告 `[audit] cannot remove old audit logs …`，下次輪替時再試 | 不必改 |
+| 6 | 操作紀錄把 `pgup`、`pgdn` 記為 `<key>` | 原樣記下 | 不必改 |
+
 ### Breaking changes（1.0.111 之後的版本起）
 
 | # | Before | Now | What to do |
 |---|---|---|---|
 | 1 | 系統級 `/keyboard/key` 之鍵名由各平台之工具自行判定：Linux 收 xdotool 認得之任何名稱（如 `minus`、`plus`、`KP_1`、`XF86AudioMute`、`Menu`、鍵碼 `38`、多個一般鍵 `a+b`），不認得者回 500 `UNKNOWN`；Windows 另收 `AppsKey`、`Volume_Up` 等 | 兩平台同一份判定：只收[鍵名表](#33-鍵盤)所列者與單一可印字元，前面可接修飾鍵；其餘回 400 `VALIDATION`、`"keys" has an unknown key name`，不送出 | 標點改用字元本身（`ctrl+minus` → `ctrl+-`）；加號用 `shift+=`；`a+b` 分次送出；數字鍵台、多媒體鍵、選單鍵不再支援 |
-| 2 | Chrome 已自行結束（當機、使用者關掉視窗）後，`DELETE /chrome` 回 `closed: true` 並清除 `lastError` | 回 `closed: false`、`reason: "closed"`，保留 `lastError`，下一次成功開啟才清除 | 要確認 Chrome 已關閉者看 `ok: true` 即可，`closed` 只表示這次有沒有關掉一個開著的 Chrome |
+| 2 | Chrome 已自行結束（當機、使用者關掉視窗）後，`DELETE /chrome` 回 `closed: true` 並清除 `lastError` | 回 `closed: false`、`reason: "closed"`，保留 `lastError`，下一次成功開啟才清除 | 要確認 Chrome 已關閉者看 `ok: true` 即可（關閉失敗者自 1.0.112 之後的版本起才回 `ok: false`），`closed` 只表示這次有沒有關掉一個開著的 Chrome |
 | 3 | 主動關閉與 `mode: "replace"` 期間，`GET /chrome` 可能短暫帶 `lastError: "context closed unexpectedly"` | 不出現 | 不必改 |
 | 4 | Linux 之 `/keyboard/type` 遇 `\r\n` 按兩次 Enter | 一次；單獨之 `\r`、`\n` 仍各一次（與 Windows 相同） | 以 `\r\n` 換行而自行刪去多餘空行者，移除該處理 |
 | 5 | 選項 `allowedHosts`、`allowedOrigins` 對空字串之處置與其他選項不同 | 空字串、純空白字串與元素皆為空白之陣列視為未給，改用環境變數；`node g.mjs` 之 `--allow-host ""`、`--allow-origin ""` 相同 | 要明確指定不追加者給空陣列 `[]`（命令列則不設對應之環境變數） |
@@ -423,7 +434,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 **位置、權限、大小**
 
 - 預設 `~/.w-screenctl/audit-<port>.jsonl`（與 token 檔同目錄；綁定位址不是預設的 `127.0.0.1` 時為 `audit-<位址>-<port>.jsonl`）；以 `auditLogFile`／`SCREENCTL_AUDIT_LOG_FILE`／`--audit-log-file` 改位置。檔案於首次寫入時才建立；POSIX 檔案 `0600`、新建目錄 `0700`；Windows 依資料夾 ACL（使用者家目錄預設僅本人與系統管理者可讀）。
-- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入時刪除；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
+- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入後刪除；刪不掉者（例如被其他程式占用）不影響紀錄之寫入，console 警告 `[audit] cannot remove old audit logs …`（同一原因只警告一次），下次輪替時再試；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
 - 同步寫入（一筆一行，並行請求不會交錯）。**一個紀錄檔請只給一個實例寫入**（預設檔名含 port 即為此）。
 
 **寫檔失敗不影響請求**：紀錄檔無法寫入（磁碟滿、路徑不可寫、輪替被拒…）時，控制動作與回應照常，console 只警告一次（`[audit] cannot write audit log …`），寫入恢復成功後才會再次警告；輪替失敗時為維持檔案大小有界，會丟棄新紀錄。寫入只成功一半（例如磁碟剛好滿）而留下殘行時，下一筆前會先換行，殘行不會黏到下一筆（下一筆仍可獨立解析）。
@@ -486,6 +497,7 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 | `BAD_MEDIA_TYPE` | 415 | `never` | 不支援之 `Content-Type` |
 | `UNKNOWN` | 500 | `never` | 其餘操作失敗；`/chrome/evaluate` 之腳本自己之錯誤 |
 | `BAD_RESPONSE` | 500 | `never` | 結果無法轉為 JSON（如腳本回傳 BigInt） |
+| `CLOSE_FAILED` | 500 | `never` | `DELETE /chrome` 關閉失敗，或逾 35 秒仍未關完；Chrome 可能仍在執行 |
 | `HANDLER_ERROR` | 500 | `never` | 不經名額之路由（`GET /chrome`、`GET /health`、自加之路由）之處理函數拋出錯誤 |
 | `CHROME_NOT_OPEN` | 503 | `after_recovery` | chrome 不是 open（含 caller 操作期間 chromium 死亡） |
 | `BUSY` | 503 | `after_1s` | 等候者已滿，未執行 |
@@ -504,6 +516,7 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 | `VALIDATION` | 鍵名不認得：`"keys" has an unknown key name`；其餘為 Joi 之訊息（只含欄位名與規則） |
 | `UNKNOWN` | 導頁：`navigation failed: net::ERR_…`；啟動 Chrome：`browser launch failed`、`browser launch hook failed`、`unsupported environment: PWDEBUG`、`unsupported environment: SELENIUM_REMOTE_URL`、`logon guard: …, launch refused`、`playwright-core version does not match w-playwright`、`cannot create user data folder`；Linux 後端：`xdotool failed`、`xdotool unavailable`、`import failed`、`import unavailable`；其餘 `the operation failed` |
 | `UNKNOWN`（`/chrome/evaluate`） | 腳本自己之錯誤為其原文 |
+| `CLOSE_FAILED` | `failed to close chrome` |
 | `BUSY`／`QUEUE_TIMEOUT`／`STOPPING` | `too many operations are waiting`／`the operation did not start in time`／`the server is stopping` |
 
 **Joi 驗證錯誤**（payload 型別 / 欄位 / 範圍錯）→ HTTP 400 + 統一格式：
@@ -529,6 +542,7 @@ caller 可寫一個 generic retry helper：看 HTTP status、ok、code、retry�
 - 等候中請求端中斷連線者不再執行。執行中中斷者照常做完，結果記於[操作紀錄](#操作紀錄audit-log)。
 - 服務停止時，等候者立即得 503 `STOPPING`。其後送來之操作：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 期間得 503 `STOPPING`；伺服器停止接收連線之後（含直接呼叫 `server.stop()` 者）為連線被拒。以上均未執行。執行中者：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 後至多再等 10 秒，逾時者連線中斷；直接呼叫 `server.stop()` 者依其 `timeout`。
 - 停止訊號（`SIGTERM`、`SIGINT`）只在伺服器執行期間監聽，收到後依序停止並結束行程。直接呼叫 `server.stop()` 者停止後即不再監聽，也不關閉 Chrome；要一併關閉者用 `gracefulShutdown()`（完成後結束行程）。
+- 同一行程有多個實例時，停止訊號與 `gracefulShutdown()` 都會停止全部執行中之實例，全部完成（或各自逾 60 秒）後才結束行程。
 - `GET /health`、`GET /chrome` 不需名額。名額屬於各個伺服器實例；同一台機器起多個實例時，系統級輸入仍可能互相插入。
 
 **時限**（自開始執行起算，不含等候；固定值）：
@@ -552,10 +566,10 @@ caller 可任意 retry / 中斷 / agent swap，server 維持自洽：
 - **狀態只有兩態**：`open` / `closed`，由 Playwright `context.isClosed()` 即時衍生，不維護自製 state machine。caller 看到的就是當下事實
 - `GET /chrome` 永遠回真實當前 state；`closed` 含 `lastError`（chromium 異常死亡時記下原因；主動關閉期間不算異常，下一次成功開啟才清除）
 - `POST /chrome/open` 不指定 `mode` 時是 **idempotent**：已開回 `reused: true`；caller 給不同 `url` 自動 navigate 一次；`closed` 則直接 launch
-- 所有 lifecycle 操作（open / close / shutdown）走 serial queue 序列化，並發 `/chrome/open` + `DELETE /chrome` 不會 race；timeout 路徑會等底層資源真釋放（最多 30s grace）才放鎖，避免下一筆 retry 撞 `SingletonLock`
+- 所有 lifecycle 操作（open / close / shutdown）走 serial queue 序列化，並發 `/chrome/open` + `DELETE /chrome` 不會 race；timeout 路徑會等底層資源真釋放（最多 30s grace）才放鎖，避免下一筆 retry 撞 `SingletonLock`；關閉後仍未釋放者回 `CLOSE_FAILED`，不當成已關閉
 - 失敗響應的 `code` / `retry` 欄位讓 caller 寫穩定分支（不依賴 message 字串）；`error` 為固定文字，不帶例外原文
 - 每個操作都有時限與名額，任何請求都會有結果：收到回覆，或連線中斷（本體未送完，或以 chunked 送出而過大者）。請求端自行中斷者，等候中之操作不再執行，執行中者照常做完並記錄
-- shutdown 走「先 close chrome → 再 stop server」順序，避免新 chromium 變孤兒；60s 硬上限後 `process.exit(1)` 由 OS 回收
+- shutdown 走「先 close chrome → 再 stop server」順序，避免新 chromium 變孤兒；每個實例 60s 硬上限，有任一逾時者以 `process.exit(1)` 結束，由 OS 回收
 
 ### 跨平台
 
@@ -740,7 +754,7 @@ curl -H "$AUTH" $HOST/chrome
 { "state": "closed", "lastError": "context closed unexpectedly" }
 ```
 
-`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。主動關閉（`DELETE /chrome`、`mode: "replace"`）期間不會出現 `context closed unexpectedly`。`lastError` 保留到下一次成功開啟；其間啟動失敗者改記該次之原因。
+`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。主動關閉（`DELETE /chrome`、`mode: "replace"`）期間不會出現 `context closed unexpectedly`。`lastError` 保留到下一次成功開啟；`close_failed` 者於再次關閉而確定關完時亦清除（見 2.3）。其間啟動失敗者改記該次之原因。
 
 caller 可從 state 判斷下一步：
 - `closed` → 打 `/chrome/open` 啟動
@@ -758,6 +772,13 @@ caller 可從 state 判斷下一步：
 ```
 
 `closed: false` 代表本來就沒開（會附 `reason: "closed"`），含 Chrome 已自行結束者；此時 `GET /chrome` 之 `lastError` 保留，仍看得到原因。
+
+確定關完才回 `ok: true`，通常不到 1 秒，最多等 35 秒。關閉失敗或逾時未關完者回 500：
+```json
+{ "ok": false, "error": "failed to close chrome", "code": "CLOSE_FAILED", "retry": "never" }
+```
+
+此時 Chrome 可能仍在執行，`GET /chrome` 為 `state: "closed"`（已不能操作）並帶 `lastError: "close_failed: …"`。再送一次 `DELETE /chrome` 會繼續等同一次關閉：已關完者回 `closed: true` 並清除 `lastError`，否則仍為 `CLOSE_FAILED`。`POST /chrome/open` 不受此限，可直接再開。啟動逾時而 Chrome 之後才出現者，服務會隨即關閉它；尚未確定關完時，`DELETE /chrome` 之處置同上。
 
 #### 2.4 網頁截圖（僅 viewport）
 

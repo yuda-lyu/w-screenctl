@@ -236,6 +236,38 @@ describe('unit-security', function() {
             assert.deepEqual(resolveSecurity({ allowedOrigins: [] }, { SCREENCTL_ALLOWED_ORIGINS: 'https://a.example' }).allowedOrigins, [])
         })
 
+        it('R05/R06 白名單去重：保留首次出現之次序；處理量隨條數等比增加，不是平方', () => {
+            const cases = [
+                ['allowedOrigins', ['https://b.example', 'HTTPS://A.example/', 'https://b.example:443', 'https://a.example', 'https://c.example'], ['https://b.example', 'https://a.example', 'https://c.example'], (i) => `https://h${i}.example`],
+                ['allowedHosts', ['b.example', 'A.example', 'b.example:8080', 'a.example', 'c.example'], ['b.example', 'a.example', 'c.example'], (i) => `h${i}.example`],
+            ]
+            for (const [key, given, want, gen] of cases) {
+                assert.deepEqual(resolveSecurity({ [key]: given }, {})[key], want, key)
+                const n = 500
+                const list = Array.from({ length: n }, (_, i) => gen(i))
+                // 累計陣列內建搜尋所走訪之元素數（不以耗時判定）
+                let walked = 0
+                const orig = {}
+                for (const name of ['includes', 'indexOf', 'find', 'findIndex', 'some', 'filter']) {
+                    orig[name] = Array.prototype[name]
+                    // eslint-disable-next-line no-extend-native -- 只於下一個同步呼叫期間換成計數之替身，finally 還原
+                    Array.prototype[name] = function(...args) {
+                        walked += this.length
+                        return orig[name].apply(this, args)
+                    }
+                }
+                let got
+                try {
+                    got = resolveSecurity({ [key]: list }, {})[key]
+                }
+                finally {
+                    Object.assign(Array.prototype, orig)
+                }
+                assert.deepEqual(got, list, key)
+                assert.ok(walked < 20 * n, `${key}：${n} 條共走訪 ${walked} 個元素`)
+            }
+        })
+
         it('R10 allowedOrigins 含 * / null / 萬用字元 / 非 http(s) / 含路徑（含多個尾斜線）→ 拒絕啟動', () => {
             for (const bad of ['*', 'null', 'https://*.example.com', 'ftp://a.example', 'a.example', 'https://a.example/path', 'https://a.example//', 'https://a.example////', 'https://a.example/?x=1', 'https://', 'https://a b']) {
                 assert.throws(() => resolveSecurity({ allowedOrigins: [bad] }, {}), /refusing to start.*origin/i, bad)

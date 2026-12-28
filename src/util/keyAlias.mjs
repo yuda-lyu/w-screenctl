@@ -65,6 +65,9 @@ for (let i = 1; i <= 24; i++) {
     ALIAS[`f${i}`] = `F${i}`
 }
 
+// 全部可用之鍵名寫法（小寫；比對時不分大小寫）。操作紀錄據此判定哪些鍵名可原樣記下
+export const KEY_NAMES = Object.keys(ALIAS)
+
 function normalizeToken(t) {
     const lower = t.toLowerCase()
     // 只認 ALIAS 之自有鍵：`ALIAS[lower]` 會取到 Object.prototype 上之 constructor、__proto__、toString 等而傳出函式或物件

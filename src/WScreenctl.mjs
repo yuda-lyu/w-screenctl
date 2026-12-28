@@ -8,6 +8,7 @@ import isfun from 'wsemi/src/isfun.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import { errTextMasked } from './util/errText.mjs'
 import { normalizeKey } from './util/keyAlias.mjs'
+import exitAll, { listenExit, unlistenExit } from './util/exitAll.mjs'
 import genLane from './util/genLane.mjs'
 import splitKeys from './util/splitKeys.mjs'
 import bkLinux from './backend/bkLinux.mjs'
@@ -38,7 +39,7 @@ const PAGE_SCROLL_STEP = 100
  * 透過 ChromeManager 序列化；所有操作經由 routeFactory 限制同時執行數與時限；所有 payload 經 Joi 驗證。
  *
  * 失敗之回覆一律為 `{ ok: false, error, code, retry }` 加對應之狀態碼：欄位不合與鍵名不認得 400 `VALIDATION`、Chrome 未開啟 503 `CHROME_NOT_OPEN`、
- * 名額已滿或等候逾時 503 `BUSY`／`QUEUE_TIMEOUT`、停止中 503 `STOPPING`、逾時 504 `TIMEOUT`、其餘操作失敗 500 `UNKNOWN`。
+ * 名額已滿或等候逾時 503 `BUSY`／`QUEUE_TIMEOUT`、停止中 503 `STOPPING`、逾時 504 `TIMEOUT`、Chrome 關閉失敗或未關完 500 `CLOSE_FAILED`、其餘操作失敗 500 `UNKNOWN`。
  * `error` 為固定文字，不帶例外原文（`/chrome/evaluate` 之腳本自己之錯誤除外）；原文見 `logDetail`、`funLog`
  *
  * 預設安全（請求之驗證由自有套件 w-serv-gate 負責，每條路由皆宣告誰能使用）：
@@ -165,7 +166,7 @@ async function WScreenctl(opt = {}) {
         systemScreenshot: genOne(1), // 每次起一個外部程式並寫暫存檔；不與系統輸入排在一起，長文字輸入中仍可截圖觀察
     }
     // 停止時等候者立即得 503，執行中者照常做完；其後送來之操作於關閉 Chrome 期間亦得 503，伺服器停止接收後則連線被拒。再次啟動時重新開放。
-    // 停止程序於一開始即呼叫（見 gracefulShutdown），onPreStop 給直接呼叫 server.stop() 者；重複呼叫沒有副作用
+    // 停止程序於一開始即呼叫（見下方之 finish），onPreStop 給直接呼叫 server.stop() 者；重複呼叫沒有副作用
     const stopLanes = () => Object.values(lanes).forEach((lane) => lane.stop())
     server.ext('onPreStop', stopLanes)
     server.ext('onPreStart', () => Object.values(lanes).forEach((lane) => lane.open()))
@@ -412,22 +413,10 @@ async function WScreenctl(opt = {}) {
     //   1. chromeManager.shutdown() 先：拒新 enqueue + 排空既有 + 關 chromium
     //      （若直接 server.stop 先，正在 launch 的 chromium 會變孤兒）
     //   2. server.stop() 後：拒新 HTTP 連線 + 等 in-flight 完成
-    //   3. 整體有 60s 硬上限（須 ≥ chromeManager 內 launch timeout 20s + cleanup grace 30s = 50s），
-    //      超時直接 exit(1)，由 OS 回收 chromium
+    //   3. 每個實例各有 60s 硬上限；同一行程之全部實例都收尾（或逾時）後才結束行程（見 util/exitAll.mjs）
 
-    let shuttingDown = false
-    async function gracefulShutdown(signal) {
-        if (shuttingDown) return
-        shuttingDown = true
+    const finish = async () => {
         stopLanes()
-        console.log(`[${signal}] shutting down...`)
-
-        const hardKillTimer = setTimeout(() => {
-            console.error('[shutdown] hard timeout 60s, force exit')
-            process.exit(1)
-        }, 60000)
-        hardKillTimer.unref()
-
         try {
             await chromeManager.shutdown()
         }
@@ -440,26 +429,14 @@ async function WScreenctl(opt = {}) {
         catch (err) {
             console.error('[shutdown] server.stop failed:', errTextMasked(err))
         }
-        clearTimeout(hardKillTimer)
-        process.exit(0)
     }
 
     // 停止訊號只在伺服器執行期間監聽：停止後（含使用端直接呼叫 server.stop()）即移除，不再因訊號結束行程；再次啟動時重新監聽
-    const onTerm = () => gracefulShutdown('SIGTERM')
-    const onInt = () => gracefulShutdown('SIGINT')
-    const listenSignals = () => {
-        process.once('SIGTERM', onTerm)
-        process.once('SIGINT', onInt)
-    }
-    const unlistenSignals = () => {
-        process.off('SIGTERM', onTerm)
-        process.off('SIGINT', onInt)
-    }
-    listenSignals()
-    server.ext('onPostStart', listenSignals)
-    server.ext('onPostStop', unlistenSignals)
+    listenExit(finish)
+    server.ext('onPostStart', () => listenExit(finish))
+    server.ext('onPostStop', () => unlistenExit(finish))
 
-    server.gracefulShutdown = () => gracefulShutdown('manual')
+    server.gracefulShutdown = () => exitAll('manual', finish)
 
     return server
 }

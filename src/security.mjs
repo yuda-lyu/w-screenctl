@@ -390,18 +390,10 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     }
 
     // 跨站白名單：預設空（全拒）；不接受 * 與 null
-    const allowedOrigins = []
-    for (const x of pickList(o, e, 'allowedOrigins')) {
-        const n = normalizeOrigin(x)
-        if (!allowedOrigins.includes(n)) allowedOrigins.push(n)
-    }
+    const allowedOrigins = [...new Set(pickList(o, e, 'allowedOrigins').map((x) => normalizeOrigin(x)))]
 
     // Host 標頭白名單：綁迴路時內建本機名稱；另可追加（例：反向代理之對外名稱）
-    const allowedHosts = []
-    for (const x of pickList(o, e, 'allowedHosts')) {
-        const n = normalizeHostName(x)
-        if (!allowedHosts.includes(n)) allowedHosts.push(n)
-    }
+    const allowedHosts = [...new Set(pickList(o, e, 'allowedHosts').map((x) => normalizeHostName(x)))]
     const hostSet = new Set(allowedHosts)
     if (loopback) {
         for (const n of ['localhost', '127.0.0.1', '[::1]']) hostSet.add(n)

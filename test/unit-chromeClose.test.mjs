@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
+import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
@@ -16,6 +17,7 @@ const fdTmp = path.join(path.dirname(fileURLToPath(import.meta.url)), '_tmp', 'u
 const DIR = path.join(fdTmp, 'profile')
 const UNEXPECTED = 'context closed unexpectedly'
 const NOT_OPEN = { closed: false, reason: 'closed' }
+const FAILED = { code: 'E_CLOSE_FAILED', message: 'failed to close chrome' }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -136,7 +138,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             const m = genManager()
             await open(m)
             onClose = () => Promise.reject(new Error('close boom'))
-            assert.deepEqual(await m.close(), { closed: true })
+            await assert.rejects(m.close(), FAILED)
             assert.deepEqual(m.snapshot(), { state: 'closed', lastError: 'close_failed: the operation failed' })
             onClose = null
             await open(m)
@@ -210,15 +212,219 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             }],
             ['非同步拒絕', () => Promise.reject(new Error('close boom'))],
         ]) {
-            it(`${name} → 回 closed:true、清狀態、lastError 為 close_failed；之後可再開啟`, async () => {
+            it(`${name} → 以 E_CLOSE_FAILED 拒絕、清狀態、lastError 為 close_failed；之後可再開啟`, async () => {
                 const m = genManager()
                 await open(m)
                 ctxs[0].close = close
-                assert.deepEqual(await m.close(), { closed: true })
+                await assert.rejects(m.close(), FAILED)
                 assert.deepEqual([m.context, m.createdAt, m.lastError], [null, null, 'close_failed: the operation failed'])
                 assert.equal((await open(m)).reused, false)
             })
         }
+    })
+
+    // README〈關閉 Chrome〉：回成功者必已關閉（或本來就沒開）。關閉之時限 5 秒，其後再等 30 秒
+    describe('關閉失敗或未完成 → 不回成功，直到確定已關閉或再次開啟成功', () => {
+        const LATE = 'close_failed: context.close timeout[5000ms]'
+        const flush = async () => {
+            for (let i = 0; i < 10; i++) await tick()
+        }
+        // 開始關閉並推進 ms 毫秒；回傳結果（尚無結果者為 null）
+        const closing = (m) => {
+            const r = { v: null }
+            m.close().then((v) => {
+                r.v = v
+            }, (err) => {
+                r.v = { code: err.code, message: err.message }
+            })
+            return r
+        }
+        const pass = async (ms) => {
+            await flush()
+            mock.timers.tick(ms)
+            await flush()
+        }
+        // 開啟後以閘門扣住 close()
+        const openHeld = async () => {
+            const m = genManager()
+            await open(m)
+            const g = genGateP()
+            onClose = () => g.p
+            mock.timers.enable({ apis: ['setTimeout'] })
+            return { m, g }
+        }
+        afterEach(() => mock.timers.reset())
+
+        it('逾 5 秒而於其後 30 秒內關完 → closed:true，不留 lastError', async () => {
+            const { m, g } = await openHeld()
+            const r = closing(m)
+            await pass(5000)
+            assert.deepEqual([r.v, m.snapshot().lastError], [null, LATE], '仍在關閉，尚無結果')
+            await pass(29999)
+            assert.equal(r.v, null)
+            g.open()
+            await flush()
+            assert.deepEqual(r.v, { closed: true })
+            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(await m.close(), NOT_OPEN, '已關閉後為本來就沒開')
+        })
+
+        it('滿 35 秒仍未關完 → 失敗；再次關閉不重新呼叫 close()，等同一次關閉之結果，關完後才回成功', async () => {
+            const { m, g } = await openHeld()
+            const r1 = closing(m)
+            await pass(5000)
+            await pass(30000)
+            assert.deepEqual(r1.v, FAILED)
+            assert.deepEqual([m.context, m.createdAt, m.lastError], [null, null, LATE])
+            const r2 = closing(m)
+            await pass(5000)
+            await pass(29999)
+            assert.equal(r2.v, null, '仍在關閉')
+            await pass(1)
+            assert.deepEqual(r2.v, FAILED)
+            const r3 = closing(m)
+            await flush()
+            g.open()
+            await flush()
+            assert.deepEqual(r3.v, { closed: true })
+            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.equal(ctxs[0].closes, 1)
+            assert.deepEqual(await m.close(), NOT_OPEN)
+        })
+
+        it('逾 5 秒後才失敗 → 失敗；其後不成為未處理之拒絕', async () => {
+            const { m } = await openHeld()
+            let fail
+            onClose = () => new Promise((resolve, reject) => {
+                fail = reject
+                gates.push(resolve)
+            })
+            const unhandled = []
+            const onUnhandled = (err) => unhandled.push(err)
+            process.on('unhandledRejection', onUnhandled)
+            try {
+                const r1 = closing(m)
+                await pass(5000)
+                await pass(30000)
+                assert.deepEqual(r1.v, FAILED)
+                fail(new Error('late boom'))
+                await flush()
+                assert.deepEqual(unhandled, [])
+                await assert.rejects(m.close(), FAILED)
+                assert.equal(m.lastError, 'close_failed: the operation failed')
+            }
+            finally {
+                process.off('unhandledRejection', onUnhandled)
+            }
+        })
+
+        it('關閉失敗後再次關閉 → 仍失敗，不重新呼叫 close()', async () => {
+            const m = genManager()
+            await open(m)
+            onClose = () => Promise.reject(new Error('close boom'))
+            for (let i = 0; i < 3; i++) await assert.rejects(m.close(), FAILED)
+            assert.equal(ctxs[0].closes, 1)
+            assert.equal(m.snapshot().lastError, 'close_failed: the operation failed')
+        })
+
+        it('關閉失敗後再開啟成功 → 不再記得前一次之失敗：新的自行結束者為本來就沒開，正常關閉者為成功', async () => {
+            const m = genManager()
+            await open(m)
+            onClose = () => Promise.reject(new Error('close boom'))
+            await assert.rejects(m.close(), FAILED)
+            onClose = null
+            await open(m)
+            ctxs[1].die()
+            assert.deepEqual(await m.close(), NOT_OPEN)
+            await open(m)
+            assert.deepEqual(await m.close(), { closed: true })
+            assert.deepEqual(ctxs.map((c) => c.closes), [1, 0, 1])
+        })
+
+        it('replace：關閉舊的失敗 → 照常啟動新的；啟動也失敗者，其後之關閉回失敗', async () => {
+            const m = genManager()
+            await open(m)
+            onClose = () => Promise.reject(new Error('close boom'))
+            assert.equal((await open(m, { mode: 'replace' })).state, 'open')
+            assert.deepEqual([ctxs.length, m.lastError], [2, null])
+            onLaunch = () => Promise.reject(new Error('launch boom'))
+            await assert.rejects(open(m, { mode: 'replace' }), { message: 'browser launch failed' })
+            assert.equal(ctxs[1].closes, 1, '[前提] 舊的已試過關閉')
+            await assert.rejects(m.close(), FAILED)
+        })
+
+        // 開啟而扣住啟動，推進至啟動逾時與清理寬限皆滿；回傳 open() 之錯誤
+        const launchLate = async (m, g, opts) => {
+            const started = genGateP()
+            onLaunch = () => {
+                started.open()
+                return g.p
+            }
+            mock.timers.enable({ apis: ['setTimeout'] })
+            let err = null
+            const p = open(m, opts)
+            p.catch((e) => {
+                err = e
+            })
+            await Promise.race([started.p, p]) // 啟動前之檢查以真實時間進行，走到啟動才推進計時器
+            await pass(20000)
+            assert.equal(m.lastError, 'launchPersistentContext timeout[20000ms]', '[前提] 已開始啟動而逾時')
+            await pass(30000)
+            return err
+        }
+
+        it('啟動逾時而 Chrome 仍未出現 → 之後之關閉回失敗；啟動終告失敗者（沒有 Chrome），再次關閉即成功', async () => {
+            const m = genManager()
+            const g = genGateP()
+            const err = await launchLate(m, { p: g.p.then(() => Promise.reject(new Error('launch boom'))) })
+            assert.equal(err?.code, 'TIMEOUT')
+            const r1 = closing(m)
+            await pass(5000)
+            await pass(30000)
+            assert.deepEqual(r1.v, FAILED)
+            g.open()
+            await flush()
+            assert.deepEqual(await m.close(), { closed: true })
+            assert.deepEqual(m.snapshot(), { state: 'closed' })
+        })
+
+        it('啟動逾時後才出現之 Chrome 隨即關閉：未關完者之後之關閉回失敗，關完後才成功', async () => {
+            const m = genManager()
+            const [g, gClose] = [genGateP(), genGateP()]
+            onClose = () => gClose.p
+            assert.equal((await launchLate(m, g))?.code, 'TIMEOUT')
+            g.open()
+            await flush()
+            assert.equal(ctxs[0]?.closes, 1, '晚到者隨即關閉')
+            const r1 = closing(m)
+            await pass(5000)
+            await pass(30000)
+            assert.deepEqual(r1.v, FAILED)
+            gClose.open()
+            await flush()
+            assert.deepEqual(await m.close(), { closed: true })
+        })
+
+        it('replace：舊的關閉失敗、新的啟動逾時 → 即使新的已關完，之後之關閉仍回失敗；沒有未處理之拒絕', async () => {
+            const m = genManager()
+            await open(m)
+            onClose = () => Promise.reject(new Error('close boom'))
+            const g = genGateP()
+            const unhandled = []
+            const onUnhandled = (err) => unhandled.push(err)
+            process.on('unhandledRejection', onUnhandled)
+            try {
+                assert.equal((await launchLate(m, g, { mode: 'replace' }))?.code, 'TIMEOUT')
+                onClose = null
+                g.open()
+                await flush()
+                assert.deepEqual([ctxs.length, unhandled], [2, []])
+                await assert.rejects(m.close(), FAILED)
+            }
+            finally {
+                process.off('unhandledRejection', onUnhandled)
+            }
+        })
     })
 
     describe('停止後不再啟動', () => {

@@ -26,6 +26,8 @@ import failInfo from './util/failInfo.mjs'
  * 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
  * 啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。
  *
+ * 關閉只在確定 Chrome 已關完時才算成功：失敗或尚未關完者拋 code 為 E_CLOSE_FAILED 之錯誤（failInfo 歸為 CLOSE_FAILED），再次關閉則繼續等同一次。
+ *
  * 會送給請求端之 `gotoError`、`lastError` 一律為 failInfo 之固定文字；原文只進伺服端紀錄（wsemi getDiag：logDetail 為 true 才輸出至主控台，給了 funLog 者交給它）。
  */
 
@@ -37,12 +39,15 @@ const TIMEOUT_CLEANUP_GRACE = 30000
 const LIFECYCLE_KEY = 'chrome-lifecycle' // pmKeyMutex 之分組識別字串：全部 lifecycle 操作共用同一個 key＝循序執行
 
 // 清理寬限：等底層真結束（避免鎖釋放後撞 SingletonLock），最多等 TIMEOUT_CLEANUP_GRACE；逾時不算錯誤（交由 OS 回收），
-// 底層先結束即清除計時器。傳入之 promise 之 reject 亦吞掉（呼叫端本就只關心「是否已結束」）
+// 底層先結束即清除計時器。不拋錯；回傳是否順利結束（逾時與 reject 皆為 false）
 async function waitCleanupGrace(p) {
     try {
         await pmTimeout(Promise.resolve(p), TIMEOUT_CLEANUP_GRACE, { label: 'cleanup grace' })
+        return true
     }
-    catch {}
+    catch {
+        return false
+    }
 }
 
 class ChromeManager {
@@ -54,6 +59,7 @@ class ChromeManager {
         this.lastError = null
         this.shuttingDown = false
         this.closing = false // 本層正在關閉（close、replace、shutdown）：其間之 'close' 事件不是異常結束
+        this.closeP = null // 尚未確定關完之關閉（Playwright 之 context 只能關一次，再呼叫 close() 立即返回而不代表已關完，故留下原本之 promise）；null 為沒有
         this._opMutex = pmKeyMutex()
     }
 
@@ -118,13 +124,14 @@ class ChromeManager {
     }
 
     // closed：這次是否關掉了一個開著之 Chrome。Chrome 已自行結束者為 false，並保留 lastError（下一次成功開啟才清除）
+    // 關閉失敗或於清理寬限內未關完者拋 E_CLOSE_FAILED；之後再呼叫即繼續等同一次關閉，直到確定關完或再次成功開啟
     async close() {
         return this._enqueue(async () => {
-            if (!this.isOpen()) {
+            if (!this.isOpen() && !this.closeP) {
                 this._dropContext()
                 return { closed: false, reason: 'closed' }
             }
-            await this._closeInternal()
+            if (!await this._closeInternal()) throw genErr('E_CLOSE_FAILED', 'failed to close chrome')
             return { closed: true }
         })
     }
@@ -232,11 +239,12 @@ class ChromeManager {
             // 本層之啟動逾時（pmTimeout 之 code 為 'TIMEOUT'）才走晚到 context 之清理；
             // w-playwright 自己之啟動失敗（固定詞彙，code 為 E_LAUNCH、E_LAUNCH_TIMEOUT 等）launchP 已 reject，無 context 可關
             if (err && err.code === 'TIMEOUT') {
-                const cleanup = launchP.then(
-                    (ctx) => ctx.close().catch(() => {}),
-                    () => {},
-                )
-                await waitCleanupGrace(cleanup)
+                const cleanup = launchP.then((ctx) => ctx.close(), () => {})
+                if (!await waitCleanupGrace(cleanup)) {
+                    // 晚到之 Chrome 未確定關完：留給之後之 close() 繼續等（replace 時前一個亦可能未關完，兩者都要）
+                    this.closeP = Promise.all([this.closeP, cleanup])
+                    this.closeP.catch(() => {}) // 之後沒有人等者，不成為未處理之拒絕
+                }
             }
             throw err
         }
@@ -252,6 +260,7 @@ class ChromeManager {
         this.context = context
         this.createdAt = new Date().toISOString()
         this.lastError = null
+        this.closeP = null // 前一次關閉之結果不再有意義
 
         const page = await this._getPage(context)
         const r = await this._goto(page, url, 'page.goto')
@@ -277,27 +286,29 @@ class ChromeManager {
         }
     }
 
+    // 關閉使用中之 context，或繼續等前一次尚未確定關完者；不拋錯，回傳是否確定已關完
     async _closeInternal() {
-        if (!this.context) return
         const ctx = this.context
-        let closeP
         this.closing = true
+        if (!this.closeP) this.closeP = (async () => ctx.close())() // 同步拋錯者與非同步拒絕同一處置
+        let isClosed = true
         try {
-            closeP = ctx.close() // 同步拋錯者與非同步拒絕同一處置
-            await this._withDeadline(closeP, TIMEOUT_CLOSE_GRACEFUL, 'context.close')
-            this.lastError = null
+            await this._withDeadline(this.closeP, TIMEOUT_CLOSE_GRACEFUL, 'context.close')
         }
         catch (err) {
             const { error } = failInfo(err)
             this._diag('[w-screenctl] context.close failed; chromium may leak', { reason: error }, () => err, 'error')
             this.lastError = `close_failed: ${error}`
             // race 輸了等底層真關完（或 30s grace），避免生命週期鎖釋放後撞 SingletonLock
-            await waitCleanupGrace(closeP)
+            isClosed = await waitCleanupGrace(this.closeP)
         }
-        finally {
-            this.closing = false
-            this._dropContext()
+        this.closing = false
+        this._dropContext()
+        if (isClosed) {
+            this.closeP = null
+            this.lastError = null
         }
+        return isClosed
     }
 
     // 逾時包裝：包 wsemi pmTimeout（pm 須為 Promise，故以 Promise.resolve 包一層；逾時之 Error 帶 code 為 'TIMEOUT'、訊息為 `<label> timeout[<ms>ms]`）

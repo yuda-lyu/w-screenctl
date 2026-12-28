@@ -21,8 +21,9 @@ const thrower = {
 
 describe('unit-failInfo', () => {
 
-    describe('C1 名額之失敗（依 code）', () => {
+    describe('C1 名額之失敗、關閉失敗（依 code）', () => {
         for (const [code, want] of [
+            ['E_CLOSE_FAILED', { code: 'CLOSE_FAILED', status: 500, retry: 'never', error: 'failed to close chrome' }],
             ['E_LANE_BUSY', { code: 'BUSY', status: 503, retry: 'after_1s', error: 'too many operations are waiting' }],
             ['E_LANE_TIMEOUT', { code: 'QUEUE_TIMEOUT', status: 503, retry: 'after_1s', error: 'the operation did not start in time' }],
             ['E_LANE_STOP', { code: 'STOPPING', status: 503, retry: 'after_1s', error: 'the server is stopping' }],

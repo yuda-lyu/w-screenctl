@@ -35,13 +35,14 @@ const RE_NET = /^page\.goto: (net::ERR_[A-Z0-9_]+)(?=\s|$)/
 // 本套件自己之逾時文字（wsemi pmTimeout）：`<名稱> timeout[<N>ms]`，名稱皆為程式常數
 const RE_OWN_TIMEOUT = /^[A-Za-z./-]{1,60} timeout\[\d+ms\]$/
 
-// 名額之失敗（src/util/genLane.mjs）
+// 本套件自己拋出之固定失敗，依 code 查表：名額（src/util/genLane.mjs）與關閉 Chrome（src/chromeManager.mjs）
 // E_LANE_LEFT 沒有人會收到回覆；狀態碼不用 5xx：請求結束後才拋出之 5xx 會被當成伺服器端之問題而寫主控台
-const LANE_INFOS = {
+const OWN_INFOS = {
     E_LANE_BUSY: { code: 'BUSY', status: 503, retry: 'after_1s', error: 'too many operations are waiting' },
     E_LANE_TIMEOUT: { code: 'QUEUE_TIMEOUT', status: 503, retry: 'after_1s', error: 'the operation did not start in time' },
     E_LANE_STOP: { code: 'STOPPING', status: 503, retry: 'after_1s', error: 'the server is stopping' },
     E_LANE_LEFT: { code: 'ABORTED', status: 499, retry: 'never', error: 'the caller left before the operation started' },
+    E_CLOSE_FAILED: { code: 'CLOSE_FAILED', status: 500, retry: 'never', error: 'failed to close chrome' },
 }
 
 // 讀取標記：拒絕值可能是原始值，或讀取即拋錯之物件（getter、已撤銷之 Proxy），皆視為沒有
@@ -71,7 +72,7 @@ function unknownText(text, code) {
  */
 export default function failInfo(err, { isOpen = true } = {}) {
     const code = read(err, 'code')
-    if (typeof code === 'string' && Object.hasOwn(LANE_INFOS, code)) return { ...LANE_INFOS[code] }
+    if (typeof code === 'string' && Object.hasOwn(OWN_INFOS, code)) return { ...OWN_INFOS[code] }
 
     const text = errText(err)
     if (read(err, 'chromeState') || !isOpen || RE_CLOSED.test(text)) {

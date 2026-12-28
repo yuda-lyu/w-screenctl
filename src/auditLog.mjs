@@ -4,6 +4,7 @@ import path from 'path'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import { errTextMasked } from './util/errText.mjs'
 import failCode from './util/failCode.mjs'
+import { KEY_NAMES } from './util/keyAlias.mjs'
 
 
 // 操作紀錄（audit log）：每次經 HTTP 之控制動作與每次被關卡拒絕之請求，各記一行 JSON（JSONL）。
@@ -63,14 +64,12 @@ const MODIFIER_KEYS = new Set([
     'ctrl', 'control', 'control_l', 'control_r', 'shift', 'shift_l', 'shift_r', 'alt', 'alt_l', 'alt_r', 'altgr', 'iso_level3_shift',
     'meta', 'meta_l', 'meta_r', 'super', 'super_l', 'super_r', 'win', 'windows', 'cmd', 'command', 'option', 'hyper', 'hyper_l', 'hyper_r',
 ])
+// 具名鍵：系統級按鍵所接受之全部寫法（含 F1~F24，由 keyAlias 之別名表而來，不另抄一份），另加只有頁面級按鍵才有者
 const NAMED_KEYS = new Set([
-    'enter', 'return', 'kp_enter', 'tab', 'iso_left_tab', 'escape', 'esc', 'backspace', 'delete', 'del', 'insert', 'ins', 'home', 'end',
-    'pageup', 'pagedown', 'page_up', 'page_down', 'prior', 'next', 'up', 'down', 'left', 'right', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright',
-    'space', 'capslock', 'caps_lock', 'numlock', 'num_lock', 'scrolllock', 'scroll_lock', 'printscreen', 'print', 'pause', 'menu', 'contextmenu',
-    'break', 'clear', 'select', 'help',
+    ...KEY_NAMES,
+    'kp_enter', 'iso_left_tab', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'menu', 'contextmenu', 'break', 'clear', 'select', 'help',
 ])
 const NAMED_KEY_RES = [
-    /^f([1-9]|1\d|2[0-4])$/, // F1~F24
     /^(kp|numpad)_[a-z_]+$/, // 小鍵盤之具名鍵（kp_add…；數字鍵另視為字元）
     /^(xf86|media|volume|audio|browser)\w*$/, // 多媒體鍵
 ]
@@ -298,7 +297,9 @@ function getOutcome(kind, status, gate, opResult) {
  * - 每次寫入前重新取得實際檔案大小（不快取）：部分寫入、外部截斷、同檔多寫入者都不會讓上限失準
  * - 輪替：目前檔→暫存名、`file.keep`→暫存名、`file.(keep-1)`→`file.keep`…、目前檔之暫存名→`file.1`，全部成功後才刪除最舊一份；
  *   任一步失敗即依相反次序全部改回原名，丟棄新紀錄（檔案維持有界）。連改回也失敗者，下一次寫入時先改回再繼續。
- *   `keep=0` 則超過上限即清掉重寫。首次寫入時順便刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）
+ *   `keep=0` 則超過上限即清掉重寫
+ * - 首次寫入後刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）：先寫紀錄再刪，刪不掉者不影響紀錄，只警告一次（同一原因不重複），
+ *   每次輪替後再試，全部刪完即不再檢查
  * - 單筆即超過上限者仍完整寫入（不拆行、不丟棄）。調降 maxBytes 後，既有的較大舊檔不會被截斷，隨輪替自然汰換
  * - append 失敗（可能留下半行）後，下一筆前置換行，使該筆仍可獨立解析
  * - `redact`：目前的 token 等機密全文；寫入前會自序列化後的整行清除（含 JSON 跳脫形式），不論它經由哪個載體進到紀錄項
@@ -333,7 +334,9 @@ export function createAuditLogger(cfg, deps = {}) {
     }
     let failing = false
     let dirty = false // 前一次 append 失敗（可能留下半行）
-    let pruned = false
+    let pruned = false // 超出保留份數之舊檔是否已全部刪除
+    let pruneTried = false
+    let pruneWarned = '' // 刪不掉舊檔時最近一次之警告
     let modeChecked = false
 
     const fail = (err) => {
@@ -389,9 +392,27 @@ export function createAuditLogger(cfg, deps = {}) {
         }
     }
 
-    // 調降保留份數後，超出 keep 的舊輪替檔一併刪除
+    // 調降保留份數後，超出 keep 的舊輪替檔一併刪除；單一檔刪不掉時其餘照刪，不拋錯
     const prune = () => {
-        for (let i = keep + 1; i <= keep + 100; i++) fsApi.rmSync(`${file}.${i}`, { force: true })
+        const errs = []
+        for (let i = keep + 1; i <= keep + 100; i++) {
+            try {
+                fsApi.rmSync(`${file}.${i}`, { force: true })
+            }
+            catch (err) {
+                errs.push(err)
+            }
+        }
+        pruneTried = true
+        pruned = errs.length === 0
+        if (pruned) return
+        const msg = `[audit] cannot remove old audit logs of "${file}": ${errTextMasked(errs[0])} (records are still written; removal is retried at the next rotation)`
+        if (msg === pruneWarned) return
+        pruneWarned = msg
+        try {
+            warn(msg)
+        }
+        catch {}
     }
 
     const append = (line) => {
@@ -430,23 +451,24 @@ export function createAuditLogger(cfg, deps = {}) {
         if (dirty) line = '\n' + line
         const bytes = Buffer.byteLength(line, 'utf8')
         let appending = false
+        let rotated = false
         try {
-            if (!pruned) {
-                pruned = true
-                prune()
-            }
             undo() // 前一次輪替失敗而尚未改回者；仍改不回則丟棄此筆，不另開新檔
             let size = 0
             try {
                 size = fsApi.statSync(file).size
             }
             catch {}
-            if (size > 0 && size + bytes > maxBytes) rotate() // 失敗則丟棄此筆（檔案維持有界）
+            if (size > 0 && size + bytes > maxBytes) {
+                rotate() // 失敗則丟棄此筆（檔案維持有界）
+                rotated = true
+            }
             appending = true
             append(line)
             dirty = false
             failing = false
             tightenMode()
+            if (!pruned && (rotated || !pruneTried)) prune()
         }
         catch (err) {
             if (appending) dirty = true

@@ -185,6 +185,123 @@ describe('unit-auditRotate', () => {
         }
     })
 
+    it('A04 寫入後恰為上限 → 不輪替；超過上限 1 位元組 → 輪替。目前檔只有 1 位元組者亦依同一算法', () => {
+        for (const [label, before, over, names] of [
+            ['恰為上限', text(8, 9), 0, ['a.jsonl']],
+            ['超過 1 位元組', text(8, 9), 1, ['a.jsonl', 'a.jsonl.1']],
+            ['目前檔 1 位元組，超過 1 位元組', '\n', 1, ['a.jsonl', 'a.jsonl.1']],
+            ['目前檔為空，單筆即超過上限', '', 1, ['a.jsonl']],
+        ]) {
+            const c = mk('limit', 1, { existing: 0 })
+            fs.writeFileSync(c.file, before)
+            createAuditLogger({ file: c.file, maxBytes: Buffer.byteLength(before + text(1)) - over, keep: 1 }, { platform: 'win32' }).write(row(1))
+            assert.deepEqual(Object.keys(c.snap()), names, label)
+            assert.equal(c.rows().filter((s) => s === JSON.stringify(row(1))).length, 1, label)
+        }
+    })
+
+    // README〈位置、權限、大小〉：超出保留份數之舊檔於首次寫入後刪除；刪不掉者警告一次，下一次輪替後再試，紀錄照常寫入
+    describe('調降保留份數後，舊檔刪不掉', () => {
+        // 目前檔為空，故第一筆不輪替；locked 內之編號刪不掉，值為錯誤碼
+        function mkPrune(name, { keep = 1, warnThrows = false } = {}) {
+            const locked = new Map()
+            const tried = []
+            const warns = []
+            const c = mk(name, keep, { existing: 4 })
+            fs.writeFileSync(c.file, '')
+            const fsApi = {
+                ...fs,
+                rmSync(p, o) {
+                    const m = /\.(\d+)$/.exec(p)
+                    if (m && Number(m[1]) > keep && fs.existsSync(p)) tried.push(Number(m[1]))
+                    if (m && locked.has(Number(m[1]))) throw Object.assign(new Error(`${locked.get(Number(m[1]))}: cannot remove ${path.basename(p)}`), { code: locked.get(Number(m[1])) })
+                    return fs.rmSync(p, o)
+                },
+            }
+            const warn = (m) => {
+                warns.push(m)
+                if (warnThrows) throw new Error('warn boom')
+            }
+            const lg = createAuditLogger({ file: c.file, maxBytes: MAX, keep }, { fsApi, warn, platform: 'win32' })
+            const names = () => fs.readdirSync(path.dirname(c.file)).sort().map((n) => n.replace('a.jsonl', ''))
+            return { file: c.file, locked, tried, warns, names, write: (n) => lg.write(row(n)), text: (s = '') => fs.readFileSync(c.file + s, 'utf8') }
+        }
+
+        it('A04 首次寫入時刪不掉 → 該筆照常寫入，其餘超出者照常刪除，警告一次且指明檔案與原因', () => {
+            const c = mkPrune('prune-first')
+            c.locked.set(2, 'EPERM')
+            c.write(1)
+            assert.equal(c.text(), text(1))
+            assert.deepEqual(c.names(), ['', '.1', '.2'])
+            assert.deepEqual(c.tried, [2, 3, 4])
+            assert.equal(c.warns.length, 1)
+            assert.ok(c.warns[0].startsWith('[audit] cannot remove old audit logs') && c.warns[0].includes(c.file) && c.warns[0].includes('EPERM: cannot remove a.jsonl.2'), c.warns[0])
+        })
+
+        it('A04 下一次輪替之前不再試；輪替後再試，仍刪不掉而原因相同者不重複警告；刪掉後不再清理', () => {
+            const c = mkPrune('prune-retry')
+            c.locked.set(2, 'EPERM')
+            c.write(1)
+            c.tried.length = 0
+            c.write(2)
+            assert.deepEqual([c.tried, c.text()], [[], text(1, 2)], '未輪替，不再試')
+            c.write(3)
+            assert.deepEqual([c.tried, c.text(), c.text('.1')], [[2], text(3), text(1, 2)], '輪替後再試，紀錄照常寫入')
+            assert.equal(c.warns.length, 1, '原因相同，不重複警告')
+            c.locked.clear()
+            c.write(4)
+            assert.deepEqual(c.names(), ['', '.1', '.2'], '未輪替，不再試')
+            c.write(5)
+            assert.deepEqual([c.names(), c.text(), c.text('.1')], [['', '.1'], text(5), text(3, 4)])
+            fs.writeFileSync(`${c.file}.2`, 'later')
+            for (const n of [6, 7, 8]) c.write(n)
+            assert.equal(c.text('.2'), 'later', '已清理完成者不再清理')
+            assert.equal(c.warns.length, 1)
+        })
+
+        it('A04 原因改變 → 再警告一次', () => {
+            const c = mkPrune('prune-reason')
+            c.locked.set(3, 'EPERM')
+            c.write(1)
+            c.locked.set(3, 'EBUSY')
+            for (const n of [2, 3]) c.write(n)
+            assert.deepEqual(c.warns.map((w) => /E[A-Z]+(?=:)/.exec(w)[0]), ['EPERM', 'EBUSY'])
+        })
+
+        it('A04 首次寫入即輪替而刪不掉 → 輪替與寫入照常完成', () => {
+            const c = mkPrune('prune-rotate')
+            fs.writeFileSync(c.file, text(100, 101))
+            c.locked.set(4, 'EPERM')
+            c.write(1)
+            assert.deepEqual([c.names(), c.text(), c.text('.1')], [['', '.1', '.4'], text(1), text(100, 101)])
+        })
+
+        it('A04 警告輸出自己拋錯 → 不影響紀錄，亦不當成寫入失敗', () => {
+            const c = mkPrune('prune-warn', { warnThrows: true })
+            c.locked.set(2, 'EPERM')
+            for (const n of [1, 2]) c.write(n)
+            assert.deepEqual([c.text(), c.warns.length], [text(1, 2), 1])
+        })
+
+        it('A04 首次寫入失敗 → 尚不清理；寫入成功後才清理', () => {
+            const c = mkPrune('prune-after')
+            fs.rmSync(c.file)
+            fs.mkdirSync(c.file) // 目前檔之位置為資料夾：寫不進去
+            c.write(1)
+            assert.deepEqual([c.tried, c.names()], [[], ['', '.1', '.2', '.3', '.4']])
+            fs.rmdirSync(c.file)
+            c.write(2)
+            assert.deepEqual([c.names(), c.text()], [['', '.1'], '\n' + text(2)])
+        })
+
+        it('A04 清理範圍為保留份數之後 100 個編號：第 100 個刪除，第 101 個不動', () => {
+            const c = mkPrune('prune-range')
+            for (const i of [101, 102]) fs.writeFileSync(`${c.file}.${i}`, 'old')
+            c.write(1)
+            assert.deepEqual([c.names(), c.warns], [['', '.1', '.102'], []])
+        })
+    })
+
     describe('POSIX 權限（以記錄用之 fs 替身，權限隨改名搬移）', () => {
         function mkMode(name, modes, { platform = 'linux', chmodFail = () => false } = {}) {
             const c = mk(name, 3, { existing: 2 })

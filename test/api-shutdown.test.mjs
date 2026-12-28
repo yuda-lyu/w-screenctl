@@ -219,6 +219,85 @@ describe('api-shutdown：gracefulShutdown 之失敗紀錄', function() {
             assert.deepEqual(counts(), base)
         })
 
+        // README〈同時執行與等候〉：同一行程有多個實例時，全部都關閉 Chrome 並停止之後才結束行程
+        describe('同一行程有兩個實例', () => {
+            // 兩個實例之 Chrome 關閉各由閘門扣住；events 依序記錄
+            const startTwo = async () => {
+                const events = []
+                const open = {}
+                const srv = {}
+                for (const [name, port] of [['A', P_SIGNAL], ['B', P_SIGNAL2]]) {
+                    const p = new Promise((resolve) => {
+                        open[name] = resolve
+                    })
+                    srv[name] = await H.start({
+                        port,
+                        chromeManager: makeChrome(async () => {
+                            events.push(`${name} 開始`)
+                            await p
+                            events.push(`${name} 完成`)
+                        }),
+                    })
+                }
+                return { events, open, srv }
+            }
+            // 等條件成立，有上限
+            const until = async (cond, what) => {
+                const t0 = Date.now()
+                while (!cond()) {
+                    assert.ok(Date.now() - t0 < 10000, what)
+                    await new Promise((resolve) => setImmediate(resolve))
+                }
+            }
+            // A 先完成且其伺服器已停止之後，B 仍在關閉 Chrome：此時不得結束行程
+            const check = async ({ events, open, srv }, reason, begin) => {
+                const { lines } = await H.captureConsole(async () => {
+                    try {
+                        begin()
+                        assert.deepEqual(events, ['A 開始', 'B 開始'])
+                        open.A()
+                        await until(() => srv.A.info.started === 0, 'A 之伺服器未停止')
+                        for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+                        assert.deepEqual([events, exitCodes], [['A 開始', 'B 開始', 'A 完成'], []], 'B 之 Chrome 尚未關完')
+                    }
+                    finally {
+                        // 已開始收尾者皆停止之後才返回：process.exit 之替身於案後還原，晚到之呼叫會真的結束測試行程
+                        open.A()
+                        open.B()
+                        await waitExit()
+                        await until(() => ['A', 'B'].every((n) => !events.includes(`${n} 開始`) || srv[n].info.started === 0), '伺服器未停止')
+                        for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+                    }
+                })
+                assert.deepEqual([events.at(-1), exitCodes], ['B 完成', [0]])
+                assert.deepEqual([srv.A.info.started, srv.B.info.started], [0, 0])
+                assert.deepEqual(lines, [`[${reason}] shutting down...`], '停止之原因只印一行')
+            }
+
+            it('收到停止訊號 → 兩者皆收尾後才結束行程，且只結束一次', async () => {
+                const base = process.listeners('SIGTERM')
+                const two = await startTwo()
+                await check(two, 'SIGTERM', () => newListeners('SIGTERM', base).forEach((f) => f('SIGTERM')))
+            })
+
+            it('呼叫其中一個之 gracefulShutdown() → 同上', async () => {
+                const two = await startTwo()
+                await check(two, 'manual', () => {
+                    two.srv.A.gracefulShutdown()
+                })
+            })
+
+            it('其中一個已先以 server.stop() 停止 → 不結束行程；其後呼叫它之 gracefulShutdown()，仍關閉它之 Chrome', async () => {
+                const two = await startTwo()
+                await two.srv.A.stop({ timeout: 3000 })
+                assert.deepEqual([two.events, exitCodes], [[], []])
+                two.open.A()
+                two.open.B()
+                await H.captureConsole(() => two.srv.A.gracefulShutdown())
+                assert.deepEqual([[...two.events].sort(), exitCodes], [['A 完成', 'A 開始', 'B 完成', 'B 開始'], [0]])
+            })
+        })
+
         it('啟動失敗（埠已被占用）→ 不留監聽', async () => {
             await H.start({ port: P_SIGNAL, chromeManager: noChrome() })
             const base = counts()

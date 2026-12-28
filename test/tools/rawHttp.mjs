@@ -69,7 +69,8 @@ export function rawRequest({ port, method = 'GET', path = '/', headers = {}, bod
                 resolve({ status: res.statusCode, headers: res.headers, text, json })
             })
         })
-        req.setTimeout(10000, () => req.destroy(new Error('rawRequest timeout 10s')))
+        // 長於套件自己之啟動時限（20 秒）：機器忙碌時真啟動瀏覽器可逾 10 秒，用戶端先放棄會把慢誤報為失敗
+        req.setTimeout(30000, () => req.destroy(new Error('rawRequest timeout 30s')))
         req.on('error', reject)
         if (payload !== null) req.write(payload)
         req.end()

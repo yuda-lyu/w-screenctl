@@ -17,6 +17,7 @@ import {
     createAuditLogger
 } from '../src/auditLog.mjs'
 import { resolveSecurity, describeSecurity, defaultAuditFile, defaultTokenFile } from '../src/security.mjs'
+import * as ka from '../src/util/keyAlias.mjs'
 
 const fdTest = path.dirname(fileURLToPath(import.meta.url))
 const fdTmp = path.join(fdTest, '_tmp', 'unit-audit')
@@ -55,6 +56,24 @@ describe('unit-audit', function() {
     })
 
     describe('redactKeys', () => {
+        // README〈操作紀錄〉：已知的具名鍵與快捷鍵原樣記；〈3.3〉所列之鍵名皆屬已知
+        it('A02 pgup、pgdn 與其他寫法相同，原樣記錄', () => {
+            for (const k of ['pgup', 'pgdn', 'PgUp', 'PGDN', 'ctrl+pgup', 'shift+pgdn']) assert.equal(redactKeys(k), k)
+        })
+        it('A02 按鍵別名表（keyAlias.mjs）之每一個名稱皆視為具名鍵；其中之修飾鍵除 shift 外接一般字元者為快捷鍵', () => {
+            const { KEY_NAMES = [], normalizeKey } = ka
+            assert.ok(KEY_NAMES.length > 60 && KEY_NAMES.includes('pgup') && KEY_NAMES.includes('f24'), '[前提] 取到整份別名表')
+            for (const k of KEY_NAMES) {
+                for (const s of [k, k.toUpperCase(), `ctrl+${k}`]) assert.equal(redactKeys(s), s, s)
+                const to = normalizeKey(k)
+                if (['ctrl', 'alt', 'super'].includes(to)) assert.equal(redactKeys(`${k}+a`), `${k}+a`, k)
+                if (to === 'shift') assert.equal(redactKeys(`${k}+a`), `${k}+<char>`, k)
+            }
+        })
+        it('A02 別名表以外之具名鍵（頁面級與數字鍵台）照舊原樣記錄', () => {
+            for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KP_Enter', 'ISO_Left_Tab', 'Menu', 'ContextMenu', 'Break', 'Clear', 'Select', 'Help', 'KP_Add', 'XF86AudioMute']) assert.equal(redactKeys(k), k)
+            for (const k of ['F0', 'F25', 'pgupx', 'constructor', '__proto__']) assert.equal(redactKeys(k), '<key>', k)
+        })
         it('A02 具名鍵與快捷鍵原樣記錄', () => {
             for (const k of ['Enter', 'Return', 'Escape', 'Tab', 'F5', 'ctrl+a', 'Control+A', 'alt+F4', 'super+r', 'Meta+Shift+P', 'PageDown', 'space', 'shift+Tab']) {
                 assert.equal(redactKeys(k), k)

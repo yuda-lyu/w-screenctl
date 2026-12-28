@@ -110,6 +110,10 @@ describe('normalizeKey', () => {
             }
         })
 
+        it('KEY-02 KEY_NAMES（供操作紀錄判定具名鍵）恰為所列之全部寫法（小寫）', () => {
+            assert.deepEqual([...(ka.KEY_NAMES ?? [])].sort(), [...new Set([...MODS, ...NAMES].map((k) => k.toLowerCase()))].sort())
+        })
+
         it('KEY-02 README 之鍵名表含全部所列之寫法', () => {
             const md = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8')
             const i = md.indexOf('##### `/keyboard/key`')
