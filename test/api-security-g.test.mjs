@@ -384,6 +384,36 @@ describe('api-security-g：node g.mjs', function() {
         await assertPortFree(port)
     })
 
+    it('R05/R06 --allow-origin ""、--allow-host "" → 視為未給，照環境變數所列者放行', async () => {
+        const port = 8772
+        const tok = 'g24-token-0123456789abcdef-XX'
+        const h = runG({
+            name: 'g24',
+            args: ['--allow-origin', '', '--allow-host', ''],
+            env: { PORT: String(port), SCREENCTL_TOKEN: tok, SCREENCTL_ALLOWED_ORIGINS: 'https://a.example', SCREENCTL_ALLOWED_HOSTS: 'proxy.lan' },
+        })
+        await waitUp(port, h)
+        const ask = async (headers) => (await rawRequest({ port, path: '/chrome', headers: { authorization: `Bearer ${tok}`, ...headers } })).status
+        assert.deepEqual([
+            await ask({ origin: 'https://a.example' }), await ask({ origin: 'https://b.example' }),
+            await ask({ host: 'proxy.lan' }), await ask({ host: 'other.lan' }),
+        ], [200, 403, 200, 403])
+        await stop(h)
+    })
+
+    it('R05/R06 白名單之元素無效 → 退出碼 1，stderr 指出選項名或環境變數名與位置，不含所給之值，未監聽', async () => {
+        const port = 8773
+        for (const [name, args, env, message] of [
+            ['g25', ['--allow-origin', 'https://a.example', '--allow-origin', 'given-value'], {}, 'allowedOrigins[1]: must be an origin (scheme://host[:port]; "*" and "null" are not allowed)'],
+            ['g26', [], { SCREENCTL_ALLOWED_HOSTS: 'proxy.lan,given value' }, 'SCREENCTL_ALLOWED_HOSTS[1]: must be a host name (IPv6 in brackets)'],
+        ]) {
+            const h = runG({ name, args, env: { PORT: String(port), ...env } })
+            assert.equal((await h.exited).code, 1, name)
+            assert.equal(h.stderr().trim(), `refusing to start: invalid ${message}`, name)
+        }
+        await assertPortFree(port)
+    })
+
     it('請求本體之後還有不合語法之內容者,回 400 而服務照常(由 w-serv-gate 1.0.2 提供)', async () => {
         const port = 8770
         const fTok = path.join(fdTmp, 'g9.token')

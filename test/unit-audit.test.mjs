@@ -544,7 +544,7 @@ describe('unit-audit', function() {
             assert.equal(fs.existsSync(`${file0}.rotating`), false)
         })
 
-        it('A04 輪替中途（搬移舊檔時）失敗：目前檔還原、不留暫存檔，紀錄與歷史不遺失（僅最舊一份可能已被擠出）', () => {
+        it('A04 輪替中途（搬移舊檔時）失敗：目前檔還原、不留暫存檔，紀錄與歷史不遺失', () => {
             const d = path.join(fdTmp, 'rot-mid')
             fs.rmSync(d, { recursive: true, force: true })
             fs.mkdirSync(d, { recursive: true })
@@ -687,6 +687,7 @@ describe('unit-audit', function() {
             const cases = [
                 ['Error', new Error('disk gone'), /disk gone/],
                 ['字串', 'disk gone as string', /disk gone as string/],
+                ['文字含帳密者遮蔽帳密，其餘照留', new Error('EIO: share https://user1:Zq7hunter2@h.example/logs is gone'), /EIO: share https:\/\/.*h\.example\/logs is gone/],
                 ['null', null, /unknown error/],
                 ['undefined', undefined, /unknown error/],
                 ['空訊息之 Error', new Error(''), /unknown error/],
@@ -707,7 +708,7 @@ describe('unit-audit', function() {
                 assert.doesNotThrow(() => lg.write(entry(1)), label)
                 assert.equal(warns.length, 1, `${label}: 應警告一次（實際 ${warns.length}）`)
                 assert.match(warns[0], re, `${label}: ${warns[0]}`)
-                assert.ok(!/undefined/.test(warns[0]), `${label}: 警告不得含 undefined：${warns[0]}`)
+                assert.ok(!/undefined|Zq7hunter2/.test(warns[0]), `${label}: 警告不得含 undefined 與密碼：${warns[0]}`)
             }
         })
 

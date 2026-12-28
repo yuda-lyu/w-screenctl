@@ -122,13 +122,39 @@ describe('api-bkLinux：Linux 後端經真實 execCli 與假 xdotool', function(
         await start()
         fb.setCfg({ exitCode: 1 })
         const a = await postCaptured('/mouse/click', { x: 31337, y: 4242 })
-        const b = await postCaptured('/keyboard/key', { keys: 'ctrl+SecretKeyName' })
+        const b = await postCaptured('/keyboard/key', { keys: 'ctrl+Scroll_Lock' })
         for (const { r, out } of [a, b]) {
             assert.equal(r.json.error, 'xdotool failed')
-            for (const bad of ['31337', '4242', 'SecretKeyName', 'mousemove', 'Command failed']) {
+            for (const bad of ['31337', '4242', 'Scroll_Lock', 'mousemove', 'Command failed']) {
                 assert.ok(!r.text.includes(bad) && !out.includes(bad), `不得含「${bad}」`)
             }
         }
+    })
+
+    it('KEY-02 不認得之鍵名 → 400 VALIDATION，不起 xdotool；回應與 console 不含鍵名', async () => {
+        await start()
+        for (const keys of ['ctrl+SecretKeyName', 'KP_Enter', 'ctrl+minus', 'a+b']) {
+            const { r, out } = await postCaptured('/keyboard/key', { keys })
+            assert.deepEqual([r.status, r.json], [400, { ok: false, error: '"keys" has an unknown key name', code: 'VALIDATION', retry: 'never' }], keys)
+            assert.equal(out, '')
+        }
+        assert.deepEqual(fb.calls(), [])
+    })
+
+    it('BKL-04 送達 xdotool 之引數：負座標、標點鍵、換行', async () => {
+        await start()
+        for (const [p, body] of [
+            ['/mouse/click', { x: -1920, y: -5 }],
+            ['/keyboard/key', { keys: 'Ctrl+-' }],
+            ['/keyboard/type', { text: 'a\r\nb' }],
+        ]) assert.deepEqual((await post(p, body)).json, { ok: true }, p)
+        assert.deepEqual(fb.calls().map((c) => [c.sub, ...c.args]), [
+            ['mousemove', '--', '-1920', '-5', 'click', '1'],
+            ['key', '--', 'ctrl+U2d'],
+            ['type', '--clearmodifiers', '--', 'a'],
+            ['key', 'Return'],
+            ['type', '--clearmodifiers', '--', 'b'],
+        ])
     })
 
     it('[SC-D2] 真逾時（假 xdotool 永不結束）：由 execCli 之逾時結果判定 → code TIMEOUT、retry after_1s、固定訊息', async function() {

@@ -716,6 +716,28 @@ describe('api-security：預設安全', function() {
             await assert.rejects(rawRequest({ port: P_GEN, path: '/health' }), (e) => e.code === 'ECONNREFUSED')
         })
 
+        it('R09 tokenFile 無法寫入而系統之錯誤文字含帳密 → 訊息遮蔽帳密，其餘照留', async () => {
+            await stopAll()
+            const f = path.join(fdTmp, 'mask-dir', 'x.token')
+            const real = fs.mkdirSync
+            fs.mkdirSync = (d, o) => {
+                if (d === path.dirname(f)) throw new Error('EIO: share https://user1:Zq7hunter2@h.example/s is gone')
+                return real(d, o)
+            }
+            try {
+                await assert.rejects(start({ port: P_GEN, tokenFile: f }), (e) => {
+                    assert.equal(e.code, 'SCREENCTL_CONFIG')
+                    assert.ok(!e.message.includes('Zq7hunter2'), e.message)
+                    assert.ok(e.message.startsWith(`refusing to start: cannot write generated token to "${f}": EIO: share https://`), e.message)
+                    assert.match(e.message, /h\.example\/s is gone\. Set option "tokenFile"/)
+                    return true
+                })
+            }
+            finally {
+                fs.mkdirSync = real
+            }
+        })
+
         it('R09 已存在之 tokenFile 被沿用（不覆寫）', async () => {
             await stopAll()
             const fixed = 'file-token-0123456789abcdef-AAA'
@@ -779,6 +801,58 @@ describe('api-security：預設安全', function() {
             }
             finally {
                 H.useFakeHome(path.join(fdTmp, 'home-base'))
+            }
+        })
+
+        it('CFG-04 opt 給了而非一般物件 → 拒絕啟動；不建立任何檔案、不佔用 port', async () => {
+            await stopAll()
+            const home = path.join(fdTmp, 'home-badopt')
+            H.useFakeHome(home)
+            process.env.PORT = String(P_REFUSE)
+            try {
+                for (const v of [[], 'x', 5, true, () => {}, new Map([['port', P_REFUSE]])]) {
+                    // 沒有拒絕者先停掉再判定，不留下伺服器
+                    const r = await WScreenctl(v).then((s) => H.stop(s).then(() => ({ code: 'started' })), (err) => err)
+                    assert.deepEqual([r.code, r.message], ['SCREENCTL_CONFIG', 'refusing to start: invalid opt: must be a readable object'], typeof v)
+                }
+                assert.ok(!fs.existsSync(home))
+            }
+            finally {
+                delete process.env.PORT
+                H.useFakeHome(path.join(fdTmp, 'home-base'))
+            }
+        })
+
+        it('CFG-04 opt 之檢查先於其他設定：環境變數 PORT 無效時，回報者仍為 opt', async () => {
+            process.env.PORT = 'abc'
+            try {
+                await assert.rejects(WScreenctl([]), { code: 'SCREENCTL_CONFIG', message: 'refusing to start: invalid opt: must be a readable object' })
+            }
+            finally {
+                delete process.env.PORT
+            }
+        })
+
+        it('R05/R06 allowedHosts、allowedOrigins 給空字串 → 照環境變數所列者放行；空陣列 → 不放行', async () => {
+            process.env.SCREENCTL_ALLOWED_HOSTS = 'proxy.example'
+            process.env.SCREENCTL_ALLOWED_ORIGINS = 'https://app.example'
+            const ask = async (v) => {
+                await stopAll()
+                await start({ port: P_REFUSE, token: TOKEN, allowedHosts: v, allowedOrigins: v })
+                const st = []
+                for (const more of [{ host: 'proxy.example' }, { origin: 'https://app.example' }, { host: 'other.example' }, { origin: EVIL }]) {
+                    st.push((await rawRequest({ port: P_REFUSE, path: '/chrome', headers: { ...auth(), ...more } })).status)
+                }
+                return st
+            }
+            try {
+                assert.deepEqual(await ask(''), [200, 200, 403, 403])
+                assert.deepEqual(await ask([]), [403, 403, 403, 403])
+            }
+            finally {
+                delete process.env.SCREENCTL_ALLOWED_HOSTS
+                delete process.env.SCREENCTL_ALLOWED_ORIGINS
+                await stopAll()
             }
         })
 

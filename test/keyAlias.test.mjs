@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { normalizeKey } from '../src/util/keyAlias.mjs'
+import fs from 'node:fs'
+import * as ka from '../src/util/keyAlias.mjs'
+
+const { normalizeKey } = ka
+const isKnownKeys = (s) => ka.isKnownKeys(s) // 以命名空間取用：改前版沒有此匯出時，只有用到之案轉紅
 
 describe('normalizeKey', () => {
 
@@ -92,6 +96,45 @@ describe('normalizeKey', () => {
             assert.equal(normalizeKey('enter'), 'Return')
             assert.equal(normalizeKey('esc'), 'Escape')
             assert.equal(normalizeKey('win'), 'super')
+        })
+    })
+
+    describe('isKnownKeys：系統級按鍵可用之鍵名（兩平台同一份判定）', () => {
+        // README 3.3〈鍵名〉所列之全部寫法；與 README 之一致由下一案核對
+        const MODS = ['ctrl', 'Control', 'Control_L', 'Control_R', 'shift', 'Shift', 'Shift_L', 'Shift_R', 'alt', 'Alt', 'Alt_L', 'Alt_R', 'super', 'Super', 'Super_L', 'Super_R', 'Meta', 'Win']
+        const NAMES = ['Return', 'Enter', 'Escape', 'Esc', 'Tab', 'space', 'BackSpace', 'Delete', 'Del', 'Insert', 'Ins', 'Home', 'End', 'Up', 'Down', 'Left', 'Right', 'Page_Up', 'PageUp', 'pgup', 'Prior', 'Page_Down', 'PageDown', 'pgdn', 'Next', 'Caps_Lock', 'CapsLock', 'Num_Lock', 'NumLock', 'Scroll_Lock', 'ScrollLock', 'Print', 'PrintScreen', 'Pause', ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`)]
+
+        it('KEY-02 所列之鍵名與修飾鍵（大小寫不拘），單獨或接於修飾鍵之後 → true', () => {
+            for (const k of [...MODS, ...NAMES]) {
+                for (const s of [k, k.toLowerCase(), k.toUpperCase(), `ctrl+${k}`, `Win + shift + ${k}`]) assert.equal(isKnownKeys(s), true, s)
+            }
+        })
+
+        it('KEY-02 README 之鍵名表含全部所列之寫法', () => {
+            const md = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+            const i = md.indexOf('##### `/keyboard/key`')
+            const sec = md.slice(i, md.indexOf('##### `/keyboard/type`', i)).toLowerCase()
+            const listed = new Set([...sec.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]))
+            const miss = [...MODS, ...NAMES].filter((k) => !/^F\d+$/.test(k) && !listed.has(k.toLowerCase()))
+            assert.deepEqual(miss, [])
+        })
+
+        it('KEY-02 單一可印字元（字母、數字、標點、非 ASCII）→ true', () => {
+            for (const c of ['a', 'Z', '0', '-', '=', '.', '/', '[', '\\', '`', '#', '{', 'é', '中']) {
+                for (const s of [c, `ctrl+${c}`, `ctrl+shift+${c}`]) assert.equal(isKnownKeys(s), true, s)
+            }
+        })
+
+        it('KEY-02 不認得之名稱、未列入之平台專屬名稱、鍵碼 → false', () => {
+            for (const s of ['notakey', 'ctrl+notakey', 'plus', 'minus', 'KP_1', 'XF86AudioMute', 'AppsKey', 'Volume_Up', 'F0', 'F25', '38', 'constructor', '__proto__', 'toString', 'ctrl+hasOwnProperty', 'ab', '😀', 'Return x']) {
+                assert.equal(isKnownKeys(s), false, s)
+            }
+        })
+
+        it('KEY-02 修飾鍵之位置不是修飾鍵、空段、控制字元、空白、半個代理對 → false', () => {
+            for (const s of ['a+b', 'Return+a', 'ctrl+a+b', 'notakey+a', '', ' ', '+', 'ctrl+', '+a', 'ctrl++', 'ctrl++a', '\u0007', '\u200b', '\u00a0', '\ud83d']) {
+                assert.equal(isKnownKeys(s), false, JSON.stringify(s))
+            }
         })
     })
 

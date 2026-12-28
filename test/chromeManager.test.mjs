@@ -4,6 +4,7 @@ import { mock } from 'node:test'
 import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
 import { consoleText } from './tools/consoleText.mjs'
+import './tools/denyBrowser.mjs'
 
 // 注入 fake context，避開真 chromium。模擬 Playwright context 的關鍵介面：
 //   isClosed(), pages(), close()

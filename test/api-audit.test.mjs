@@ -169,7 +169,6 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             ['POST', '/keyboard/key', { keys: 'Enter' }, { keys: 'Enter' }],
             ['POST', '/keyboard/key', { keys: 'p' }, { keys: '<char>' }],
             ['POST', '/keyboard/key', { keys: 'ctrl+a' }, { keys: 'ctrl+a' }],
-            ['POST', '/keyboard/key', { keys: 'hunter2' }, { keys: '<key>' }],
             ['POST', '/keyboard/type', { text: SECRET_TEXT }, { textLen: SECRET_TEXT.length }],
             ['POST', '/screenshot', { region: { x: 1, y: 2, width: 3, height: 4 } }, { region: { x: 1, y: 2, width: 3, height: 4 } }],
             ['POST', '/screenshot', {}, {}],
@@ -185,6 +184,7 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             ['POST', '/chrome/mouse/drag', { fromX: 1, fromY: 2, toX: 3, toY: 4 }, { fromX: 1, fromY: 2, toX: 3, toY: 4, button: 1 }],
             ['POST', '/chrome/mouse/scroll', { x: 7, y: 8, direction: 'left', amount: 2 }, { x: 7, y: 8, direction: 'left', amount: 2 }],
             ['POST', '/chrome/keyboard/key', { keys: 'Escape' }, { keys: 'Escape' }],
+            ['POST', '/chrome/keyboard/key', { keys: 'hunter2' }, { keys: '<key>' }],
             ['POST', '/chrome/keyboard/type', { text: SECRET_TEXT }, { textLen: SECRET_TEXT.length }],
             ['DELETE', '/chrome', undefined, {}],
         ]
@@ -232,12 +232,12 @@ describe('api-audit：操作紀錄與系統級開關', function() {
         })
 
         it('A01 動作確實有被執行（紀錄不是取代執行），且紀錄摘要與實際執行值一致（檢查之值即使用之值）', () => {
-            assert.deepEqual(bCalls.map((x) => x[0]), ['mouseClick', 'mouseDblClick', 'mouseDrag', 'mouseScroll', 'keyboardKey', 'keyboardKey', 'keyboardKey', 'keyboardKey', 'keyboardType', 'screenshot', 'screenshot'])
+            assert.deepEqual(bCalls.map((x) => x[0]), ['mouseClick', 'mouseDblClick', 'mouseDrag', 'mouseScroll', 'keyboardKey', 'keyboardKey', 'keyboardKey', 'keyboardType', 'screenshot', 'screenshot'])
             // 系統級：座標與按鍵為實際送進後端之值（Enter 經 normalizeKey 成 Return；紀錄記請求原值 Enter，二者為同一個鍵）
             assert.deepEqual(bCalls[0], ['mouseClick', 10, 20, 3])
             assert.deepEqual(bCalls[2], ['mouseDrag', 1, 2, 3, 4, 1])
             assert.deepEqual(bCalls[3], ['mouseScroll', 5, 6, 'down', 3])
-            assert.deepEqual(bCalls.filter((x) => x[0] === 'keyboardKey').map((x) => x[1]), ['Return', 'p', 'ctrl+a', 'hunter2'])
+            assert.deepEqual(bCalls.filter((x) => x[0] === 'keyboardKey').map((x) => x[1]), ['Return', 'p', 'ctrl+a'])
             const typed = bCalls.find((x) => x[0] === 'keyboardType')
             assert.deepEqual(typed.slice(0, 2), ['keyboardType', SECRET_TEXT])
             assert.equal(typeof typed[2].isLate, 'function')
@@ -249,7 +249,7 @@ describe('api-audit：操作紀錄與系統級開關', function() {
             assert.deepEqual(chromeOnly('mouse.click'), [['mouse.click', 1, 2, { button: 'left' }]])
             assert.deepEqual(chromeOnly('mouse.dblclick'), [['mouse.dblclick', 3, 4]])
             assert.deepEqual(chromeOnly('mouse.wheel'), [['mouse.wheel', -200, 0]])
-            assert.deepEqual(chromeOnly('press'), [['press', 'Escape']])
+            assert.deepEqual(chromeOnly('press'), [['press', 'Escape'], ['press', 'hunter2']])
             assert.deepEqual(chromeOnly('type'), [['type', SECRET_TEXT]])
         })
 

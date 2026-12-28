@@ -43,7 +43,7 @@ node node_modules/mocha/bin/mocha.js --no-parallel test/api-permissions.test.mjs
 | 用途 | 文字 | 出處 |
 |---|---|---|
 | `RE_CLOSED`:Chrome 已關閉 | `Target page, context or browser has been closed`、`Target crashed`、`Page crashed`、`Page has been closed`、`Navigation failed because page …`、`Execution context was destroyed…` | playwright-core |
-| `RE_UNKNOWN_KEY`:不認得之鍵名 | `Unknown key: …`;系統級為 w-mousekey 之 `xdotoolToAhk: …` | playwright-core、w-mousekey(升級該套件時亦須重查) |
+| `RE_UNKNOWN_KEY`:不認得之鍵名 | `Unknown key: …`;系統級為 w-mousekey 之 `xdotoolToAhk: …`(鍵名於進後端之前已由 `isKnownKeys` 擋下,見 rulebook KEY-02,此比對只作後備) | playwright-core、w-mousekey(升級該套件時亦須重查) |
 | `RE_NET`:導頁失敗之種類 | `page.goto: net::ERR_…` | playwright-core |
 | 逾時 | 例外之 `name` 為 `TimeoutError` | playwright-core |
 | `FIXED_TEXTS` 之前七項與 `code` 為 `E_LAUNCH_TIMEOUT`、`E_PW_VERSION` 者 | `browser launch failed` 等 | w-playwright |

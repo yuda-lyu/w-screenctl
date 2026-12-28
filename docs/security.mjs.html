@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -53,6 +53,8 @@ import trim from 'wsemi/src/trim.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import chkValue from 'wsemi/src/chkValue.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import { errTextMasked } from './util/errText.mjs'
 import { DEFAULT_AUDIT_MAX_BYTES, DEFAULT_AUDIT_KEEP } from './auditLog.mjs'
 
 
@@ -93,24 +95,43 @@ function configError(msg) {
     return genErr('SCREENCTL_CONFIG', msg)
 }
 
-// 清單設定（allowedOrigins、allowedHosts）：陣列或逗號分隔字串；元素型別錯誤即拒絕，不默默丟棄
+/**
+ * 檢查設定物件：未給（undefined、null）為全部用預設；給了而非一般物件（陣列、字串、類別實例、函數等）一律拒絕啟動，
+ * 不靜默以全部預設值啟動。訊息不含所給之值
+ *
+ * @param {*} opt WScreenctl 之 opt
+ */
+export function checkOpt(opt) {
+    if (opt === undefined || opt === null || isPlainObj(opt)) return
+    throw configError('refusing to start: invalid opt: must be a readable object')
+}
+
+// 清單設定（allowedOrigins、allowedHosts）：陣列或逗號分隔字串；元素型別錯誤即拒絕，不默默丟棄。
+// 回傳非空白之元素 { text, at }；at 為拒啟訊息所用之名稱，帶該元素於所給清單中之位置（自 0 起，空白元素亦計入）。訊息不含所給之值
 function toList(v, name) {
     if (v === undefined || v === null) return []
-    if (Array.isArray(v)) {
-        for (const x of v) {
-            if (typeof x !== 'string') throw configError(`refusing to start: ${name} entries must be strings`)
-        }
-        return v.map((x) => x.trim()).filter((x) => x !== '')
-    }
-    if (typeof v !== 'string') throw configError(`refusing to start: ${name} must be an array of strings or a comma separated string`)
-    return v.split(',').map((x) => x.trim()).filter((x) => x !== '')
+    if (!Array.isArray(v) &amp;&amp; typeof v !== 'string') throw configError(`refusing to start: invalid ${name}: must be an array of strings or a comma separated string`)
+    return Array.from(Array.isArray(v) ? v : v.split(','), (x, i) => {
+        const at = `${name}[${i}]`
+        if (typeof x !== 'string') throw configError(`refusing to start: invalid ${at}: must be a string`)
+        return { text: x.trim(), at }
+    }).filter((x) => x.text !== '')
+}
+
+// 清單設定之取值：選項 > 環境變數。空陣列為明確指定「不追加」，不看環境變數；其餘沒有任何元素者（未給、空字串、純空白、
+// 只有逗號、元素皆為空白之陣列〔命令列給空字串即此〕）視為未給，改用環境變數。拒啟訊息之名稱依實際來源（選項名或環境變數名）
+function pickList(o, e, key) {
+    const v = o[key]
+    const r = toList(v, key)
+    const isExplicit = r.length > 0 || (Array.isArray(v) &amp;&amp; v.length === 0)
+    return isExplicit ? r : toList(e[ENV_NAMES[key]], ENV_NAMES[key])
 }
 
 // 設定值之 origin 正規化：驗證形狀後交給 WHATWG URL 序列化，與瀏覽器送出之 Origin 同一表示法
 // （小寫、去預設 port、去前導零、IPv4 簡寫展開；超界 port、無效 IPv6 會丟錯）；只容許一個尾斜線（常見貼法）
-function normalizeOrigin(x, name) {
-    const bad = () => configError(`refusing to start: ${name} entry "${x}" is not a valid origin (expected scheme://host[:port]; "*" and "null" are not allowed)`)
-    const n = x.toLowerCase().replace(/\/$/, '')
+function normalizeOrigin({ text, at }) {
+    const bad = () => configError(`refusing to start: invalid ${at}: must be an origin (scheme://host[:port]; "*" and "null" are not allowed)`)
+    const n = text.toLowerCase().replace(/\/$/, '')
     if (!ORIGIN_RE.test(n)) throw bad()
     let u
     try {
@@ -124,12 +145,12 @@ function normalizeOrigin(x, name) {
 }
 
 // 設定值之 Host 名稱正規化：形狀（主機名稱或 [IPv6]，可帶 port）+ URL 驗證（無效 IPv6、超界 port 會丟錯），回傳小寫主機名稱（IPv6 保留中括號）
-function normalizeHostName(x, name) {
-    const bad = () => configError(`refusing to start: ${name} entry "${x}" is not a valid host name`)
-    if (!HOST_HEADER_RE.test(x)) throw bad()
+function normalizeHostName({ text, at }) {
+    const bad = () => configError(`refusing to start: invalid ${at}: must be a host name (IPv6 in brackets)`)
+    if (!HOST_HEADER_RE.test(text)) throw bad()
     let u
     try {
-        u = new URL(`http://${x}`)
+        u = new URL(`http://${text}`)
     }
     catch {
         throw bad()
@@ -339,7 +360,8 @@ export function persistToken(file, token, { replace = true, fsApi = fs } = {}) {
  * @returns {Object} 設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostCheck, hostSet
  */
 export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
-    const o = opt &amp;&amp; typeof opt === 'object' ? opt : {}
+    checkOpt(opt)
+    const o = opt ?? {}
     const e = env || {}
 
     // 先於讀 token 檔；不論 auditLog 是否關閉都檢查
@@ -375,7 +397,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
                 token = token.trim()
             }
             catch (err) {
-                throw configError(`refusing to start: cannot read token file "${fileGiven}": ${err.message}`)
+                throw configError(`refusing to start: cannot read token file "${fileGiven}": ${errTextMasked(err)}`)
             }
             tokenSource = `file ${fileGiven}`
             tokenFile = fileGiven
@@ -383,7 +405,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
         }
         else if (!loopback) {
             throw configError(
-                `refusing to start: host "${host}" is not a loopback address and no token was provided.\n` +
+                `refusing to start: invalid ${trim(o.host) ? 'host' : ENV_NAMES.host}: must be a loopback address when no token is provided.\n` + // 名稱依實際來源，不含所給之值
                 'Anyone who can reach this port could control this machine\'s mouse, keyboard and Chrome.\n' +
                 `Provide a token (option "token", env ${ENV_NAMES.token}, or an existing token file via option "tokenFile" / env ${ENV_NAMES.tokenFile}), or bind to ${DEFAULT_HOST}.`,
             )
@@ -415,18 +437,16 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     }
 
     // 跨站白名單：預設空（全拒）；不接受 * 與 null
-    const rawOrigins = o.allowedOrigins !== undefined &amp;&amp; o.allowedOrigins !== null ? o.allowedOrigins : e[ENV_NAMES.allowedOrigins]
     const allowedOrigins = []
-    for (const x of toList(rawOrigins, 'allowedOrigins')) {
-        const n = normalizeOrigin(x, 'allowedOrigins')
+    for (const x of pickList(o, e, 'allowedOrigins')) {
+        const n = normalizeOrigin(x)
         if (!allowedOrigins.includes(n)) allowedOrigins.push(n)
     }
 
     // Host 標頭白名單：綁迴路時內建本機名稱；另可追加（例：反向代理之對外名稱）
-    const rawHosts = o.allowedHosts !== undefined &amp;&amp; o.allowedHosts !== null ? o.allowedHosts : e[ENV_NAMES.allowedHosts]
     const allowedHosts = []
-    for (const x of toList(rawHosts, 'allowedHosts')) {
-        const n = normalizeHostName(x, 'allowedHosts')
+    for (const x of pickList(o, e, 'allowedHosts')) {
+        const n = normalizeHostName(x)
         if (!allowedHosts.includes(n)) allowedHosts.push(n)
     }
     const hostSet = new Set(allowedHosts)
@@ -511,7 +531,7 @@ export function describeSecurity(cfg) {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:48:25 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 22:24:13 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

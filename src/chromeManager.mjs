@@ -53,6 +53,7 @@ class ChromeManager {
         this.createdAt = null
         this.lastError = null
         this.shuttingDown = false
+        this.closing = false // 本層正在關閉（close、replace、shutdown）：其間之 'close' 事件不是異常結束
         this._opMutex = pmKeyMutex()
     }
 
@@ -89,12 +90,9 @@ class ChromeManager {
     }
 
     async open(opts = {}) {
-        if (this.shuttingDown) {
-            const err = new Error('shutdown_in_progress')
-            err.chromeState = 'closed'
-            throw err
-        }
+        this._assertNotShuttingDown()
         return this._enqueue(async () => {
+            this._assertNotShuttingDown() // 排隊期間可能已開始關閉
             const mode = opts.mode
 
             // 已 open 且非 replace：reuse；caller 給不同 url 自動 navigate
@@ -111,19 +109,19 @@ class ChromeManager {
 
             if (this.isOpen() && mode === 'replace') {
                 await this._closeInternal()
+                this._assertNotShuttingDown() // 關閉舊者期間可能已開始關閉
             }
-            // 非 open（含 isClosed 已 true 的殘骸 context）→ 清掉 reference 後重開
-            if (this.context && !this.isOpen()) {
-                this.context = null
-            }
+            this._dropContext() // 非 open（含 isClosed 已 true 的殘骸 context）→ 清掉 reference 後重開
 
             return this._launch(opts, dir)
         })
     }
 
+    // closed：這次是否關掉了一個開著之 Chrome。Chrome 已自行結束者為 false，並保留 lastError（下一次成功開啟才清除）
     async close() {
         return this._enqueue(async () => {
-            if (!this.isOpen() && !this.context) {
+            if (!this.isOpen()) {
+                this._dropContext()
                 return { closed: false, reason: 'closed' }
             }
             await this._closeInternal()
@@ -134,12 +132,27 @@ class ChromeManager {
     async shutdown() {
         this.shuttingDown = true
         return this._enqueue(async () => {
-            if (this.context) await this._closeInternal()
+            if (this.isOpen()) await this._closeInternal()
+            this._dropContext()
             return { shutdown: true }
         })
     }
 
     // ── 內部 ─────────────────────────────────────────────
+
+    // 關閉已開始即不再啟動 Chrome（入口、輪到執行時、關閉舊者之後各查一次，錯誤相同）
+    _assertNotShuttingDown() {
+        if (!this.shuttingDown) return
+        const err = new Error('shutdown_in_progress')
+        err.chromeState = 'closed'
+        throw err
+    }
+
+    // 清掉已結束之 context 之參照（不動 lastError）
+    _dropContext() {
+        this.context = null
+        this.createdAt = null
+    }
 
     // 生命週期操作之序列化（先進先出；前一個失敗不影響後一個；各自拿到自己之結果或錯誤）：包 wsemi pmKeyMutex
     _enqueue(fn) {
@@ -230,8 +243,8 @@ class ChromeManager {
 
         // 異常死亡偵測：caller 沒主動 close 就轉 closed，記下 reason
         context.once('close', () => {
-            // 只在我們仍持有此 context 且非主動 close 時記錯
-            if (this.context === context && !this.shuttingDown) {
+            // 只在我們仍持有此 context 且非主動 close 時記錯（'close' 事件可能早於 close() 之完成）
+            if (this.context === context && !this.closing && !this.shuttingDown) {
                 this.lastError = this.lastError || 'context closed unexpectedly'
             }
         })
@@ -267,8 +280,10 @@ class ChromeManager {
     async _closeInternal() {
         if (!this.context) return
         const ctx = this.context
-        const closeP = ctx.close()
+        let closeP
+        this.closing = true
         try {
+            closeP = ctx.close() // 同步拋錯者與非同步拒絕同一處置
             await this._withDeadline(closeP, TIMEOUT_CLOSE_GRACEFUL, 'context.close')
             this.lastError = null
         }
@@ -280,8 +295,8 @@ class ChromeManager {
             await waitCleanupGrace(closeP)
         }
         finally {
-            this.context = null
-            this.createdAt = null
+            this.closing = false
+            this._dropContext()
         }
     }
 

@@ -17,6 +17,7 @@ import assert from 'node:assert/strict'
 import readBadPassword from 'w-playwright/test/tools/readBadPassword.mjs'
 import WScreenctl from '../src/WScreenctl.mjs'
 import ChromeManager from '../src/chromeManager.mjs'
+import { allowRealBrowser } from './tools/denyBrowser.mjs'
 
 const ENV_REAL = 'WSCREENCTL_E2E_REAL' // 恰為 '1' 才跑本檔（不用 SCREENCTL_ 前綴：該前綴之變數會被其他測試檔清除）
 const PORT = parseInt(process.env.E2E_PORT || '8080', 10)
@@ -58,6 +59,7 @@ describe('e2e: chrome 開→ momo →截圖→關', function() {
     let openRes = null // 本檔唯一一次啟動之回應（before 內取得，由第一案斷言）
     let launchAttempted = false
     let bad0 = null // Windows：啟動前之錯誤密碼次數
+    let restoreDeny = null // 測試端預設拒絕啟動瀏覽器（tools/denyBrowser.mjs）；明示開啟後才放行，after 還原
 
     before(async function() {
         // 明示開啟之前什麼都不做：不讀錯誤密碼次數、不起服務、不啟動瀏覽器、不連外
@@ -78,6 +80,7 @@ describe('e2e: chrome 開→ momo →截圖→關', function() {
         // chromeManager：傳入本測試持有之實例（WScreenctl 之進階選項），after 才能等它關閉完成
         server = await WScreenctl({ port: PORT, token: TOKEN, auditLog: false, enableEvaluate: true, chromeManager: cm })
         // 本檔唯一一次啟動（有頭真 Chrome）
+        restoreDeny = allowRealBrowser()
         launchAttempted = true
         openRes = await api('POST', '/chrome/open', {
             url: TARGET_URL,
@@ -90,6 +93,7 @@ describe('e2e: chrome 開→ momo →截圖→關', function() {
         // 不論 it 成敗都要清理：先關 chrome（shutdown 排空佇列並等關閉完成），再停 server；清理失敗不吞掉，最後一併拋出
         // （before 略過而未建立者不動，免打到占用同埠之他服務）
         const errs = []
+        if (restoreDeny) restoreDeny()
         try {
             if (cm) await cm.shutdown()
         }

@@ -106,6 +106,11 @@ describe('unit-security', function() {
                 [true, 'be a non-empty string'],
                 [{}, 'be a non-empty string'],
                 [[], 'be a non-empty string'],
+                [['given.token'], 'be a non-empty string'],
+                [NaN, 'be a non-empty string'],
+                [0, 'be a non-empty string'],
+                [false, 'be a non-empty string'],
+                [() => 'given.token', 'be a non-empty string'],
                 ['', 'be a non-empty string'],
                 ['   ', 'be a non-blank string'],
                 ['SECRET\0b', 'not contain a NUL character'],
@@ -188,10 +193,12 @@ describe('unit-security', function() {
             assert.equal(resolveSecurity({ host: '[::1]' }, {}).host, '::1')
             for (const h of ['0.0.0.0', '::', '192.168.1.5', 'myhost.lan']) {
                 assert.throws(() => resolveSecurity({ host: h }, {}), (e) => {
-                    return e.code === 'SCREENCTL_CONFIG' && /refusing to start/.test(e.message) && /SCREENCTL_TOKEN/.test(e.message) && e.message.includes(h)
+                    return e.code === 'SCREENCTL_CONFIG' && e.message.startsWith('refusing to start: invalid host: must be a loopback address when no token is provided.\n') && /SCREENCTL_TOKEN/.test(e.message) && !e.message.includes(h)
                 })
             }
-            assert.throws(() => resolveSecurity({}, { SCREENCTL_HOST: '0.0.0.0' }), /refusing to start/)
+            for (const host of [undefined, null, '', ' ']) {
+                assert.throws(() => resolveSecurity({ host }, { SCREENCTL_HOST: '0.0.0.0' }), (e) => e.message.startsWith('refusing to start: invalid SCREENCTL_HOST: must be a loopback address when no token is provided.\n') && !e.message.includes('0.0.0.0'))
+            }
         })
 
         it('R08 非迴路 + 明給 token → 允許；Host 檢查預設不啟用，設 allowedHosts 才啟用', () => {
@@ -267,10 +274,93 @@ describe('unit-security', function() {
             assert.deepEqual(resolveSecurity({ allowedHosts: ['Proxy.Lan:7000', '[0:0:0:0:0:0:0:1]'] }, {}).allowedHosts, ['proxy.lan', '[::1]'])
         })
 
-        it('R09 一般輸入不得丟出非 SCREENCTL_CONFIG 之例外（opt 為 null／非物件）', () => {
-            assert.doesNotThrow(() => resolveSecurity(null, {}))
-            assert.doesNotThrow(() => resolveSecurity('x', {}))
+        it('R05/R06 allowedOrigins、allowedHosts 之拒啟訊息：指出來源之名稱與位置、寫明應為何種，不含所給之值', () => {
+            const ORIGIN = 'must be an origin (scheme://host[:port]; "*" and "null" are not allowed)'
+            const HOST = 'must be a host name (IPv6 in brackets)'
+            const LIST = 'must be an array of strings or a comma separated string'
+            const STR = 'must be a string'
+            const cases = [
+                // 陣列、逗號字串：位置自 0 起，空白元素亦計入
+                [{ allowedOrigins: ['https://a.example', '*'] }, {}, `allowedOrigins[1]: ${ORIGIN}`],
+                [{ allowedOrigins: 'https://a.example, ,given-value' }, {}, `allowedOrigins[2]: ${ORIGIN}`],
+                [{ allowedOrigins: ['', 'https://a.example:99999'] }, {}, `allowedOrigins[1]: ${ORIGIN}`],
+                [{ allowedHosts: ['proxy.lan', 'given value'] }, {}, `allowedHosts[1]: ${HOST}`],
+                [{ allowedHosts: ',[:::]' }, {}, `allowedHosts[1]: ${HOST}`],
+                // 型別：先於格式判定
+                [{ allowedOrigins: ['*', 5] }, {}, `allowedOrigins[1]: ${STR}`],
+                [{ allowedHosts: new Array(1) }, {}, `allowedHosts[0]: ${STR}`],
+                [{ allowedOrigins: 123 }, {}, `allowedOrigins: ${LIST}`],
+                [{ allowedHosts: { x: 1 } }, {}, `allowedHosts: ${LIST}`],
+                // 值來自環境變數者，名稱為環境變數名
+                [{}, { SCREENCTL_ALLOWED_ORIGINS: 'https://a.example,null' }, `SCREENCTL_ALLOWED_ORIGINS[1]: ${ORIGIN}`],
+                [{ allowedHosts: '' }, { SCREENCTL_ALLOWED_HOSTS: 'given value' }, `SCREENCTL_ALLOWED_HOSTS[0]: ${HOST}`],
+            ]
+            for (const [opt, env, message] of cases) {
+                assert.throws(() => resolveSecurity({ token: TOK, ...opt }, env), { code: 'SCREENCTL_CONFIG', message: `refusing to start: invalid ${message}` })
+            }
+        })
+
+        it('R05/R06 allowedOrigins、allowedHosts：未給與空字串、純空白 → 改用環境變數；空陣列 → 不追加，不看環境變數', () => {
+            const env = { SCREENCTL_ALLOWED_ORIGINS: 'https://env.example', SCREENCTL_ALLOWED_HOSTS: 'env.example' }
+            const got = (v, e = env) => {
+                const c = resolveSecurity({ token: TOK, allowedOrigins: v, allowedHosts: v }, e)
+                return [c.allowedOrigins, c.allowedHosts, c.hostSet.has('env.example')]
+            }
+            // 元素皆為空白之陣列亦視為未給（命令列之 --allow-host ""、--allow-origin "" 即為 ['']）
+            for (const v of [undefined, null, '', ' ', ' \t\r\n ', ',', ' , ', [''], [' ', '']]) {
+                assert.deepEqual(got(v), [['https://env.example'], ['env.example'], true], JSON.stringify(v))
+                assert.deepEqual(got(v, {}), [[], [], false], `無環境變數 ${JSON.stringify(v)}`)
+            }
+            assert.deepEqual(got([]), [[], [], false])
+            // 有元素者照選項，其中之空白元素略過，不併入環境變數
+            const part = resolveSecurity({ token: TOK, allowedOrigins: ['', 'https://opt.example'], allowedHosts: ',opt.example' }, env)
+            assert.deepEqual([part.allowedOrigins, part.allowedHosts], [['https://opt.example'], ['opt.example']])
+            const own = resolveSecurity({ token: TOK, allowedOrigins: 'https://opt.example', allowedHosts: 'opt.example' }, env)
+            assert.deepEqual([own.allowedOrigins, own.allowedHosts], [['https://opt.example'], ['opt.example']])
+            // 兩者各自判定，不互相影響
+            const mixed = resolveSecurity({ token: TOK, allowedOrigins: '', allowedHosts: [] }, env)
+            assert.deepEqual([mixed.allowedOrigins, mixed.allowedHosts], [['https://env.example'], []])
+            const mixed2 = resolveSecurity({ token: TOK, allowedOrigins: [], allowedHosts: '' }, env)
+            assert.deepEqual([mixed2.allowedOrigins, mixed2.allowedHosts], [[], ['env.example']])
+        })
+
+        it('CFG-04 opt 給了而非一般物件 → 拒絕啟動，訊息固定且不含所給之值；undefined、null 視為未給；無原型之物件照收', () => {
+            const REFUSED = { code: 'SCREENCTL_CONFIG', message: 'refusing to start: invalid opt: must be a readable object' }
+            class Opt {}
+            const revoked = Proxy.revocable({}, {})
+            revoked.revoke()
+            for (const v of [[], ['SECRET'], 'SECRET', '', 0, 5, true, false, () => {}, new Date(), new Map([['host', '0.0.0.0']]), new Opt(), Symbol('s'), revoked.proxy]) {
+                assert.throws(() => resolveSecurity(v, {}), REFUSED, typeof v)
+            }
+            for (const v of [undefined, null, {}, Object.assign(Object.create(null), { port: 7000 })]) assert.equal(resolveSecurity(v, {}).host, DEFAULT_HOST)
             assert.doesNotThrow(() => resolveSecurity(undefined, undefined))
+        })
+
+        it('R11 token 檔讀取失敗之訊息：憑證遮蔽，路徑與系統之錯誤文字照留', () => {
+            const real = fs.readFileSync
+            const f = path.join(fdTmp, 'plain.token')
+            fs.writeFileSync(f, TOK)
+            const failWith = (message) => {
+                fs.readFileSync = () => {
+                    throw Object.assign(new Error(message), { code: 'EACCES' })
+                }
+                try {
+                    resolveSecurity({ tokenFile: f }, {})
+                }
+                catch (err) {
+                    return err
+                }
+                finally {
+                    fs.readFileSync = real
+                }
+                return assert.fail('預期拒絕啟動')
+            }
+            const a = failWith(`EACCES: permission denied, open '${f}'`)
+            assert.deepEqual([a.code, a.message], ['SCREENCTL_CONFIG', `refusing to start: cannot read token file "${f}": EACCES: permission denied, open '${f}'`])
+            const b = failWith('cannot reach https://user1:Zq7hunter2@h.example/x')
+            assert.ok(!b.message.includes('Zq7hunter2'), b.message)
+            assert.match(b.message, /cannot read token file ".*": cannot reach https:\/\/.*h\.example\/x$/)
+            assert.match(failWith('').message, /: unknown error$/)
         })
     })
 

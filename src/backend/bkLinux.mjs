@@ -108,19 +108,22 @@ export function createBkLinux(deps = {}) {
         }
     }
 
+    // 移動游標之引數：座標可為負（主螢幕左方或上方之螢幕），`--` 使負數不被當成選項
+    const moveTo = (x, y, opts = []) => ['mousemove', ...opts, '--', String(x), String(y)]
+
     async function mouseClick(x, y, button = 1) {
-        await xdotool(['mousemove', String(x), String(y), 'click', String(button)])
+        await xdotool([...moveTo(x, y), 'click', String(button)])
     }
 
     async function mouseDblClick(x, y) {
-        await xdotool(['mousemove', String(x), String(y), 'click', '--repeat', '2', '1'])
+        await xdotool([...moveTo(x, y), 'click', '--repeat', '2', '1'])
     }
 
     async function mouseDrag(fromX, fromY, toX, toY, button = 1) {
         await xdotool([
-            'mousemove', String(fromX), String(fromY),
+            ...moveTo(fromX, fromY),
             'mousedown', String(button),
-            'mousemove', '--sync', String(toX), String(toY),
+            ...moveTo(toX, toY, ['--sync']),
             'mouseup', String(button),
         ])
     }
@@ -128,20 +131,24 @@ export function createBkLinux(deps = {}) {
     async function mouseScroll(x, y, direction, amount = 3) {
         const btnMap = { up: 4, down: 5, left: 6, right: 7 }
         const btn = btnMap[direction] || 5
-        await xdotool(['mousemove', String(x), String(y), 'click', '--repeat', String(amount), String(btn)])
+        await xdotool([...moveTo(x, y), 'click', '--repeat', String(amount), String(btn)])
     }
 
+    // 單一字元而非英數者（標點、中文等）改寫為 xdotool 之 U<碼點>：xdotool 只認鍵名（minus、U2d），不認字元本身
+    const toKeysym = (t) => (t.length === 1 && !/[A-Za-z0-9]/.test(t) ? `U${t.charCodeAt(0).toString(16)}` : t)
+
     async function keyboardKey(keys) {
-        await xdotool(['key', '--', String(keys)])
+        await xdotool(['key', '--', String(keys).split('+').map(toKeysym).join('+')])
     }
 
     // isLate：路由之時限已到（回覆已送出、名額即將讓出）時為 true，其餘各段不再送出，以免插進下一個操作
     async function keyboardType(text, { isLate = () => false } = {}) {
         // ASCII printable 走 xdotool type，控制字元 (\t \n \r) 對應特殊鍵，其他非 ASCII 走 xdotool key U<codepoint>
+        // \r\n 為一次換行（與 Windows 端相同），單獨之 \r、\n 各一次
         const SPECIAL_CTRL = { 0x09: 'Tab', 0x0A: 'Return', 0x0D: 'Return' }
         const parts = []
         let asciiBuffer = ''
-        for (const ch of text) {
+        for (const ch of text.replace(/\r\n/g, '\n')) {
             const code = ch.codePointAt(0)
             if (code >= 0x20 && code <= 0x7E) {
                 asciiBuffer += ch

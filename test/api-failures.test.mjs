@@ -194,6 +194,7 @@ describe('api-failures：失敗之回覆與紀錄', function() {
         let onGoto = null
         let onClose = null
         let onLaunch = null
+        let die = null // 使最近一次啟動之 Chrome 自行結束
 
         const genContext = () => {
             let closed = false
@@ -209,7 +210,13 @@ describe('api-failures：失敗之回覆與紀錄', function() {
                 isClosed: () => closed,
                 pages: () => [page],
                 newPage: async () => page,
-                once: () => {},
+                once: (name, f) => {
+                    if (name !== 'close') return
+                    die = () => {
+                        closed = true
+                        f()
+                    }
+                },
                 close: async () => {
                     if (onClose) await onClose()
                     closed = true
@@ -259,16 +266,69 @@ describe('api-failures：失敗之回覆與紀錄', function() {
             assert.ok(!l.out.includes(SECRET))
             assert.deepEqual((await ask({ path: '/chrome' })).json, { state: 'closed', lastError: 'browser launch failed' })
         })
+
+        it('CHR-01 Chrome 自行結束後：DELETE /chrome 回 closed:false，GET /chrome 仍有原因；重新開啟並正常關閉後才沒有', async () => {
+            const { ask } = await open()
+            const get = async () => (await ask({ path: '/chrome' })).json
+            const del = async () => (await ask({ method: 'DELETE', path: '/chrome' })).json
+            await ask({ method: 'POST', path: '/chrome/open', body: {} })
+            die()
+            const DEAD = { state: 'closed', lastError: 'context closed unexpectedly' }
+            assert.deepEqual(await get(), DEAD)
+            assert.deepEqual(await del(), { ok: true, closed: false, reason: 'closed' })
+            assert.deepEqual(await get(), DEAD)
+            assert.equal((await ask({ method: 'POST', path: '/chrome/open', body: {} })).json.reused, false)
+            assert.deepEqual(await del(), { ok: true, closed: true })
+            assert.deepEqual(await get(), { state: 'closed' })
+        })
     })
 
     it('F7 不認得之鍵名（頁面級、系統級）→ 400 VALIDATION 固定文字，不含所送之鍵名', async () => {
         const { ask, entries } = await start(PORT)
-        for (const [p, message] of [['/chrome/keyboard/key', 'keyboard.press: Unknown key: "abc"'], ['/keyboard/key', 'xdotoolToAhk: unknown key "abc"']]) {
-            st.impl = (name) => (/press|keyboardKey/.test(name) ? Promise.reject(new Error(message)) : undefined)
-            const { r, calls } = await H.captureConsole(() => ask({ method: 'POST', path: p, body: { keys: 'abc' } }))
-            assert.deepEqual([r.status, r.json, calls.length], [400, BAD_KEY, 0], p)
+        // 第三列為後端仍可能拒絕之情形（通過鍵名判定而後端之語法不收）
+        const cases = [
+            ['/chrome/keyboard/key', 'abc', 'keyboard.press: Unknown key: "abc"', 1],
+            ['/keyboard/key', 'abc', '', 0],
+            ['/keyboard/key', 'F5', 'xdotoolToAhk: unknown key "F5"', 1],
+        ]
+        for (const [p, keys, message, nCall] of cases) {
+            let n = 0
+            st.impl = (name) => {
+                if (!/press|keyboardKey/.test(name)) return undefined
+                n += 1
+                return Promise.reject(new Error(message))
+            }
+            const { r, calls } = await H.captureConsole(() => ask({ method: 'POST', path: p, body: { keys } }))
+            assert.deepEqual([r.status, r.json, calls.length, n], [400, BAD_KEY, 0, nCall], `${p} ${keys}`)
         }
-        assert.deepEqual(entries().map((e) => [e.status, e.code, e.denied]), Array(2).fill([400, 'VALIDATION', undefined]))
+        assert.deepEqual(entries().map((e) => [e.status, e.code, e.denied, e.params]), [
+            [400, 'VALIDATION', undefined, { keys: '<key>' }],
+            [400, 'VALIDATION', undefined, undefined],
+            [400, 'VALIDATION', undefined, { keys: 'F5' }],
+        ])
+    })
+
+    it('KEY-02 /keyboard/key：鍵名於進後端之前判定，後端收到正規化後之寫法；所送之鍵名不出現在回覆、紀錄與主控台', async () => {
+        const { ask, auditText } = await start(PORT)
+        const got = []
+        st.impl = (name, ...a) => {
+            if (name === 'backend.keyboardKey') got.push(a[0])
+        }
+        const post = (keys) => ask({ method: 'POST', path: '/keyboard/key', body: { keys } })
+        const { out } = await H.captureConsole(async () => {
+            for (const keys of ['SecretName', 'ctrl+SecretName', 'SecretName+a', 'ctrl+minus', 'AppsKey', 'ctrl++', 'ctrl+ ']) {
+                const r = await post(keys)
+                assert.deepEqual([r.status, r.json], [400, BAD_KEY], keys)
+            }
+            for (const keys of ['Enter', ' Control + v ', 'ctrl+-', 'Win']) {
+                const r = await post(keys)
+                assert.deepEqual([r.status, r.json], [200, { ok: true }], keys)
+            }
+        })
+        assert.deepEqual(got, ['Return', 'ctrl+v', 'ctrl+-', 'super'])
+        assert.ok(!/SecretName/.test(out + auditText()))
+        // 頁面級之鍵名為 Playwright 之寫法，不受此判定限制
+        assert.deepEqual((await ask({ method: 'POST', path: '/chrome/keyboard/key', body: { keys: 'KeyA' } })).json, { ok: true })
     })
 
     it('F8 Chrome 未開啟、操作期間關閉 → 503 CHROME_NOT_OPEN；系統級操作之失敗不受 Chrome 是否開啟影響', async () => {

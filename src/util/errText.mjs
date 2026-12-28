@@ -1,4 +1,5 @@
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
 
 
 // 由任意 reject 值取可讀訊息（錯誤紀錄、對外回應共用之唯一實作）：
@@ -8,6 +9,13 @@ const UNKNOWN = 'unknown error'
 
 export function errText(err) {
     return getErrorMessage(err) || UNKNOWN
+}
+
+// 要輸出到主控台、紀錄或啟動錯誤之外部錯誤訊息：同 errText，另遮蔽其中之憑證（帶帳密之網址、password=、token= 等）；
+// 檔案路徑照留（供排查）。固定詞彙 `unknown error` 不經遮蔽
+export function errTextMasked(err) {
+    const msg = getErrorMessage(err)
+    return msg ? maskDiagErr(msg) : UNKNOWN
 }
 
 export default errText

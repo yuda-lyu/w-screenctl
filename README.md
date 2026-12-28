@@ -87,6 +87,21 @@ await server.stop({ timeout: 5000 })
 
 1.0.108 之後的版本起：請求本體之後還有不合語法之內容者，回 400 而服務照常（由 `w-serv-gate` 1.0.2 提供）。使用端不必改。
 
+### Breaking changes（1.0.111 之後的版本起）
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | 系統級 `/keyboard/key` 之鍵名由各平台之工具自行判定：Linux 收 xdotool 認得之任何名稱（如 `minus`、`plus`、`KP_1`、`XF86AudioMute`、`Menu`、鍵碼 `38`、多個一般鍵 `a+b`），不認得者回 500 `UNKNOWN`；Windows 另收 `AppsKey`、`Volume_Up` 等 | 兩平台同一份判定：只收[鍵名表](#33-鍵盤)所列者與單一可印字元，前面可接修飾鍵；其餘回 400 `VALIDATION`、`"keys" has an unknown key name`，不送出 | 標點改用字元本身（`ctrl+minus` → `ctrl+-`）；加號用 `shift+=`；`a+b` 分次送出；數字鍵台、多媒體鍵、選單鍵不再支援 |
+| 2 | Chrome 已自行結束（當機、使用者關掉視窗）後，`DELETE /chrome` 回 `closed: true` 並清除 `lastError` | 回 `closed: false`、`reason: "closed"`，保留 `lastError`，下一次成功開啟才清除 | 要確認 Chrome 已關閉者看 `ok: true` 即可，`closed` 只表示這次有沒有關掉一個開著的 Chrome |
+| 3 | 主動關閉與 `mode: "replace"` 期間，`GET /chrome` 可能短暫帶 `lastError: "context closed unexpectedly"` | 不出現 | 不必改 |
+| 4 | Linux 之 `/keyboard/type` 遇 `\r\n` 按兩次 Enter | 一次；單獨之 `\r`、`\n` 仍各一次（與 Windows 相同） | 以 `\r\n` 換行而自行刪去多餘空行者，移除該處理 |
+| 5 | 選項 `allowedHosts`、`allowedOrigins` 對空字串之處置與其他選項不同 | 空字串、純空白字串與元素皆為空白之陣列視為未給，改用環境變數；`node g.mjs` 之 `--allow-host ""`、`--allow-origin ""` 相同 | 要明確指定不追加者給空陣列 `[]`（命令列則不設對應之環境變數） |
+| 6 | 啟動函式之 `opt` 給陣列、字串、數字、類別實例等時，以全部預設值啟動 | 拒絕啟動，`SCREENCTL_CONFIG`，訊息為 `refusing to start: invalid opt: must be a readable object` | 給一般物件；要全部用預設者不給，或給 `undefined`、`null` |
+| 7 | 直接呼叫 `server.stop()` 後，該實例仍監聽 `SIGTERM`、`SIGINT`，收到時結束整個行程 | 停止後即不再監聽 | 停止後仍靠本套件處理訊號來結束行程者，自行監聽 |
+| 8 | 停止失敗、讀寫 token 檔失敗、操作紀錄寫入失敗之訊息為原文 | 其中之帳密（帶帳密之網址、`password=`、`token=` 等）遮蔽，其餘文字與路徑不變 | 不必改 |
+| 9 | `allowedOrigins`、`allowedHosts` 有無效元素而拒絕啟動時，訊息引用該元素之原文，如 `refusing to start: allowedOrigins entry "ftp://x" is not a valid origin (expected scheme://host[:port]; "*" and "null" are not allowed)`、`refusing to start: allowedHosts entry "a b" is not a valid host name` | 指出來源之名稱與位置（自 0 起），不含所給之值，如 `refusing to start: invalid allowedOrigins[0]: must be an origin (scheme://host[:port]; "*" and "null" are not allowed)`、`refusing to start: invalid SCREENCTL_ALLOWED_HOSTS[1]: must be a host name (IPv6 in brackets)`；元素非字串為 `invalid allowedHosts[0]: must be a string`，整個設定型別不合為 `invalid allowedHosts: must be an array of strings or a comma separated string`。`code` 仍為 `SCREENCTL_CONFIG` | 不要比對訊息，改看 `code`；要找出哪一個元素有誤者，依名稱與位置對照自己之設定（來自環境變數者名稱為環境變數名，命令列旗標者為選項名） |
+| 10 | 監聽位址不是迴路位址而沒有 token 時，拒啟訊息之首句為 `refusing to start: host "0.0.0.0" is not a loopback address and no token was provided.` | 首句為 `refusing to start: invalid host: must be a loopback address when no token is provided.`（來自環境變數者名稱為 `SCREENCTL_HOST`），不含所給之值；其後之設定指引與 `code` 不變 | 不要比對訊息，改看 `code` |
+
 ### Breaking changes（1.0.107 之後的版本起）
 
 請求之驗證與失敗之回覆改由自有套件 `w-serv-gate` 負責，並新增同時執行數、等候數與各操作之時限，避免單一呼叫端占用整個服務。20 條路由之方法、路徑、payload 規則與成功之回應不變。
@@ -283,8 +298,8 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | `--host <addr>` | `host` | 監聽位址；非迴路位址須已有 token |
 | `--token-file <path>` | `tokenFile` | 檔案存在則讀其內容為 token；不存在則自動產生並寫入該檔；給空字串即拒絕啟動 |
 | `--evaluate` | `enableEvaluate` | 開啟 `POST /chrome/evaluate` |
-| `--allow-origin <origin>` | `allowedOrigins` | 放行跨站 Origin，可重複 |
-| `--allow-host <name>` | `allowedHosts` | 額外接受之 Host 名稱，可重複 |
+| `--allow-origin <origin>` | `allowedOrigins` | 放行跨站 Origin，可重複；空字串視為未給 |
+| `--allow-host <name>` | `allowedHosts` | 額外接受之 Host 名稱，可重複；空字串視為未給 |
 | `--no-system` | `enableSystem: false` | 關閉系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`），改回 403 `SYSTEM_DISABLED` 並記錄 |
 | `--no-audit-log` | `auditLog: false` | 不寫操作紀錄（啟動時印警告） |
 | `--audit-log-file <path>` | `auditLogFile` | 操作紀錄檔位置；給空字串即拒絕啟動 |
@@ -308,13 +323,15 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | 操作紀錄檔 | `auditLogFile` | `SCREENCTL_AUDIT_LOG_FILE` | `~/.w-screenctl/audit-<port>.jsonl` | 選項 > 環境變數。無效時之處置同 `tokenFile`，不論 `auditLog` 是否關閉都檢查 |
 | 單檔上限（位元組） | `auditLogMaxBytes` | `SCREENCTL_AUDIT_LOG_MAX_BYTES` | `5242880`（5 MiB；範圍 1024～1073741824） | 選項 > 環境變數 |
 | 輪替保留份數 | `auditLogKeep` | `SCREENCTL_AUDIT_LOG_KEEP` | `5`（範圍 0～100） | 選項 > 環境變數 |
-| 跨站 Origin 白名單 | `allowedOrigins`（陣列或逗號字串） | `SCREENCTL_ALLOWED_ORIGINS` | 空（全拒） | 選項 > 環境變數 |
-| 額外 Host 名稱 | `allowedHosts`（陣列或逗號字串） | `SCREENCTL_ALLOWED_HOSTS` | 空 | 選項 > 環境變數 |
+| 跨站 Origin 白名單 | `allowedOrigins`（陣列或逗號字串） | `SCREENCTL_ALLOWED_ORIGINS` | 空（全拒） | 選項 > 環境變數。空字串（含元素皆為空白之陣列）視為未給，改用環境變數；空陣列為明確指定不放行，不看環境變數 |
+| 額外 Host 名稱 | `allowedHosts`（陣列或逗號字串） | `SCREENCTL_ALLOWED_HOSTS` | 空 | 選項 > 環境變數。空字串（含元素皆為空白之陣列）視為未給，改用環境變數；空陣列為明確指定不追加，不看環境變數 |
 | 同時執行數 | `maxConcurrent` | — | `10`（1～4294967295） | 只用於頁面截圖、導頁、evaluate 合計，見[同時執行與等候](#同時執行與等候) |
 | 每類之等候數 | `maxQueue` | — | `50`（0～4294967295；0 為不等候） | 同上 |
 | 等候時限（毫秒） | `queueTimeoutMs` | — | `60000`（1～2147483647） | 同上 |
 | 伺服端紀錄含例外原文 | `logDetail` | — | `false` | 旗標 `--log-detail`。原文可能含網址、頁面文字與輸入之文字（可能是密碼） |
 | 伺服端紀錄之輸出函數 | `funLog` | — | 寫主控台 | `(label, safe, detail) => {}`：`safe` 為不含原文之摘要、`detail` 為例外原文；給了即不寫主控台 |
+
+> 設定物件本身須為一般物件：給陣列、字串、類別實例等即拒絕啟動（`SCREENCTL_CONFIG`）；不給，或給 `undefined`、`null` 者全部用預設。
 
 > 表末五項（`maxConcurrent` 起）給了而無效時改用預設，不拒絕啟動；`debug: true` 時各提示一次（不含所給之值）。
 
@@ -391,7 +408,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | `/mouse/dblclick`、`/chrome/mouse/dblclick` | `x`、`y` |
 | `/mouse/drag`、`/chrome/mouse/drag` | `fromX`、`fromY`、`toX`、`toY`、`button` |
 | `/mouse/scroll`、`/chrome/mouse/scroll` | `x`、`y`、`direction`、`amount` |
-| `/keyboard/key`、`/chrome/keyboard/key` | `keys`：已知的具名鍵與快捷鍵（`Enter`、`F5`、`ctrl+a`）原樣記；**單一可印字元**（以字素計，單一 emoji 也算一個；Playwright 的 `KeyA`／`Digit5`、xdotool 的 `minus` 亦同；可能是逐鍵輸入的密碼）只記 `<char>`（`shift+7` → `shift+<char>`）；**不是已知鍵名**的其他字串只記 `<key>` |
+| `/keyboard/key`、`/chrome/keyboard/key` | `keys`：已知的具名鍵與快捷鍵（`Enter`、`F5`、`ctrl+a`）原樣記；**單一可印字元**（以字素計，單一 emoji 也算一個；Playwright 的 `KeyA`／`Digit5` 亦同；可能是逐鍵輸入的密碼）只記 `<char>`（`shift+7` → `shift+<char>`）；**不是已知鍵名**的其他字串只記 `<key>` |
 | `/keyboard/type`、`/chrome/keyboard/type` | **只記 `textLen`（字元數）**，絕不記文字 |
 | `/chrome/evaluate` | **只記 `scriptLen` 與 `scriptSha256`**（UTF-8 的 SHA-256），不記 script |
 | `/chrome/open` | `url`（去除查詢字串、片段、帳密）、`mode`、`window`、`viewport`、`userData`（只記 `true`＝有指定自訂 profile，不記路徑）、`opt`（`headless`、`disableGpu`、`disableSandbox`、`deviceScaleFactor`） |
@@ -406,7 +423,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 **位置、權限、大小**
 
 - 預設 `~/.w-screenctl/audit-<port>.jsonl`（與 token 檔同目錄；綁定位址不是預設的 `127.0.0.1` 時為 `audit-<位址>-<port>.jsonl`）；以 `auditLogFile`／`SCREENCTL_AUDIT_LOG_FILE`／`--audit-log-file` 改位置。檔案於首次寫入時才建立；POSIX 檔案 `0600`、新建目錄 `0700`；Windows 依資料夾 ACL（使用者家目錄預設僅本人與系統管理者可讀）。
-- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替時先把目前檔改名（此步失敗，例如檔案被其他程式占用，其餘備份原封不動，之後可重試），中途失敗會還原目前檔。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入時刪除；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
+- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入時刪除；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
 - 同步寫入（一筆一行，並行請求不會交錯）。**一個紀錄檔請只給一個實例寫入**（預設檔名含 port 即為此）。
 
 **寫檔失敗不影響請求**：紀錄檔無法寫入（磁碟滿、路徑不可寫、輪替被拒…）時，控制動作與回應照常，console 只警告一次（`[audit] cannot write audit log …`），寫入恢復成功後才會再次警告；輪替失敗時為維持檔案大小有界，會丟棄新紀錄。寫入只成功一半（例如磁碟剛好滿）而留下殘行時，下一筆前會先換行，殘行不會黏到下一筆（下一筆仍可獨立解析）。
@@ -511,6 +528,7 @@ caller 可寫一個 generic retry helper：看 HTTP status、ok、code、retry�
 - 沒有名額者等候：每類至多 `maxQueue`（預設 50）個，已滿即回 503 `BUSY`；等候至多 `queueTimeoutMs`（預設 60000 毫秒），逾時回 503 `QUEUE_TIMEOUT`。兩者皆未執行，可放心重送。
 - 等候中請求端中斷連線者不再執行。執行中中斷者照常做完，結果記於[操作紀錄](#操作紀錄audit-log)。
 - 服務停止時，等候者立即得 503 `STOPPING`。其後送來之操作：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 期間得 503 `STOPPING`；伺服器停止接收連線之後（含直接呼叫 `server.stop()` 者）為連線被拒。以上均未執行。執行中者：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 後至多再等 10 秒，逾時者連線中斷；直接呼叫 `server.stop()` 者依其 `timeout`。
+- 停止訊號（`SIGTERM`、`SIGINT`）只在伺服器執行期間監聽，收到後依序停止並結束行程。直接呼叫 `server.stop()` 者停止後即不再監聽，也不關閉 Chrome；要一併關閉者用 `gracefulShutdown()`（完成後結束行程）。
 - `GET /health`、`GET /chrome` 不需名額。名額屬於各個伺服器實例；同一台機器起多個實例時，系統級輸入仍可能互相插入。
 
 **時限**（自開始執行起算，不含等候；固定值）：
@@ -532,7 +550,7 @@ caller 可寫一個 generic retry helper：看 HTTP status、ok、code、retry�
 
 caller 可任意 retry / 中斷 / agent swap，server 維持自洽：
 - **狀態只有兩態**：`open` / `closed`，由 Playwright `context.isClosed()` 即時衍生，不維護自製 state machine。caller 看到的就是當下事實
-- `GET /chrome` 永遠回真實當前 state；`closed` 含 `lastError`（chromium 異常死亡時記下原因）
+- `GET /chrome` 永遠回真實當前 state；`closed` 含 `lastError`（chromium 異常死亡時記下原因；主動關閉期間不算異常，下一次成功開啟才清除）
 - `POST /chrome/open` 不指定 `mode` 時是 **idempotent**：已開回 `reused: true`；caller 給不同 `url` 自動 navigate 一次；`closed` 則直接 launch
 - 所有 lifecycle 操作（open / close / shutdown）走 serial queue 序列化，並發 `/chrome/open` + `DELETE /chrome` 不會 race；timeout 路徑會等底層資源真釋放（最多 30s grace）才放鎖，避免下一筆 retry 撞 `SingletonLock`
 - 失敗響應的 `code` / `retry` 欄位讓 caller 寫穩定分支（不依賴 message 字串）；`error` 為固定文字，不帶例外原文
@@ -722,7 +740,7 @@ curl -H "$AUTH" $HOST/chrome
 { "state": "closed", "lastError": "context closed unexpectedly" }
 ```
 
-`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。
+`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。主動關閉（`DELETE /chrome`、`mode: "replace"`）期間不會出現 `context closed unexpectedly`。`lastError` 保留到下一次成功開啟；其間啟動失敗者改記該次之原因。
 
 caller 可從 state 判斷下一步：
 - `closed` → 打 `/chrome/open` 啟動
@@ -739,7 +757,7 @@ caller 可從 state 判斷下一步：
 { "ok": true, "closed": true }
 ```
 
-`closed: false` 代表本來就沒開（會附 `reason: "closed"`）。
+`closed: false` 代表本來就沒開（會附 `reason: "closed"`），含 Chrome 已自行結束者；此時 `GET /chrome` 之 `lastError` 保留，仍看得到原因。
 
 #### 2.4 網頁截圖（僅 viewport）
 
@@ -922,27 +940,35 @@ curl -H "$AUTH" -X POST $HOST/keyboard/key \
   -H 'Content-Type: application/json' -d '{"keys":"super+r"}'
 ```
 
-常用按鍵與接受的 alias：
+可用之鍵名如下，大小寫不拘，Linux 與 Windows 相同：
 
 | 鍵位 | 標準寫法 | 也接受 |
 |---|---|---|
-| Enter | `Return` | `Enter`、`enter` |
-| Esc | `Escape` | `Esc`、`esc` |
+| Enter | `Return` | `Enter` |
+| Esc | `Escape` | `Esc` |
 | Tab | `Tab` | — |
-| 空白 | `space` | `Space`、`SPACE` |
-| 退格 | `BackSpace` | `Backspace`、`backspace` |
-| 刪除 | `Delete` | `Del`、`del` |
-| 方向鍵 | `Up` / `Down` / `Left` / `Right` | — |
-| 翻頁 | `Page_Up` / `Page_Down` | `PageUp`、`PageDown`、`pgup`、`pgdn` |
-| F1-F24 | `F1` ~ `F24` | `f1` ~ `f24` |
+| 空白 | `space` | — |
+| 退格 | `BackSpace` | — |
+| 刪除 | `Delete` | `Del` |
+| 插入 | `Insert` | `Ins` |
+| 行首、行尾 | `Home`、`End` | — |
+| 方向鍵 | `Up`、`Down`、`Left`、`Right` | — |
+| 上一頁 | `Page_Up` | `PageUp`、`pgup`、`Prior` |
+| 下一頁 | `Page_Down` | `PageDown`、`pgdn`、`Next` |
+| 鎖定鍵 | `Caps_Lock`、`Num_Lock`、`Scroll_Lock` | `CapsLock`、`NumLock`、`ScrollLock` |
+| 列印螢幕、暫停 | `Print`、`Pause` | `PrintScreen` |
+| 功能鍵 | `F1` ~ `F24` | — |
+| 單一可印字元 | 字元本身，如 `a`、`5`、`-`、`/`、`中` | — |
 | Ctrl | `ctrl` | `Control`、`Control_L`、`Control_R` |
-| Shift | `shift` | `Shift`、`Shift_L` |
-| Alt | `alt` | `Alt`、`Alt_L` |
-| Win / Cmd | `super` | `Super`、`Meta`、`Win` |
+| Shift | `shift` | `Shift_L`、`Shift_R` |
+| Alt | `alt` | `Alt_L`、`Alt_R` |
+| Win / Cmd | `super` | `Super_L`、`Super_R`、`Meta`、`Win` |
+
+寫法為 `修飾鍵+…+鍵`：最後一段為任一鍵名或單一可印字元，前面各段須為表末四列之修飾鍵；各段前後之空白忽略。不合者（不認得之名稱、`a+b`、`ctrl+`）回 400 `VALIDATION`、`"keys" has an unknown key name`，不送出任何按鍵。`+` 為分隔字元，要按加號用 `shift+=`。emoji 等以兩個 UTF-16 單位組成之字元不能當鍵名，請用 `/keyboard/type`。
 
 ##### `/keyboard/type` — 輸入文字
 
-ASCII 與非 ASCII（中文 / emoji）皆可。Linux 用 `xdotool type` + `xdotool key U<codepoint>`；Windows 用 AHK `SendText`。**不使用剪貼簿**。
+ASCII 與非 ASCII（中文 / emoji）皆可。Linux 用 `xdotool type` + `xdotool key U<codepoint>`；Windows 用 AHK `SendText`。**不使用剪貼簿**。換行（`\n`、`\r`、`\r\n`）各為一次 Enter。
 
 ```bash
 # 英文
@@ -1110,7 +1136,7 @@ curl -H "$AUTH" -X POST $HOST/screenshot \
    - `/chrome/navigate` 到含 `<script>while(true){}</script>` 之類的網頁（API 立刻回 `ok:true`，但 page 卡）
 
    **徵兆**：後續所有 `/chrome/*`（screenshot / mouse / keyboard / evaluate / navigate）都逾時（504 `TIMEOUT`），或因前面之操作逾時而久候。
-   **恢復**：`DELETE /chrome` → 等回 `closed: true` → `POST /chrome/open` 重開。server 不會自動救卡死的 page，由 caller 觀察徵兆後重啟。
+   **恢復**：`DELETE /chrome` → 等回 `ok: true` → `POST /chrome/open` 重開。server 不會自動救卡死的 page，由 caller 觀察徵兆後重啟。
 
 9. **輸入前先確定 focus**
    `/chrome/keyboard/type` 送到目前 focus 的元素；沒 focus 會打到空氣。先 click 對欄位中心，或 evaluate 呼叫 `el.focus()`。

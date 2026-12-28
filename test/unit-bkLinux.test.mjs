@@ -54,7 +54,7 @@ describe('bkLinux（以 execCli 替身）', () => {
 
     describe('呼叫形狀：成功路徑之引數、環境、逾時（既有行為不變）', () => {
 
-        it('[SC-D2] 滑鼠：引數陣列與修前逐項相同，經 execCli(prog, args, { timeoutMs, env: { DISPLAY } })', async () => {
+        it('[SC-D2] 滑鼠：引數陣列（座標之前皆有 --，負座標不被當成選項），經 execCli(prog, args, { timeoutMs, env: { DISPLAY } })', async () => {
             const { b, calls } = make()
             await b.mouseClick(10, 20)
             await b.mouseClick(11, 21, 3)
@@ -64,15 +64,17 @@ describe('bkLinux（以 execCli 替身）', () => {
             await b.mouseScroll(5, 6, 'up', 2)
             await b.mouseScroll(5, 6, 'left')
             await b.mouseScroll(5, 6, 'nonsense')
+            await b.mouseDrag(-1, -2, -3, -4)
             assert.deepEqual(calls.map((c) => [c.prog, c.args]), [
-                ['xdotool', ['mousemove', '10', '20', 'click', '1']],
-                ['xdotool', ['mousemove', '11', '21', 'click', '3']],
-                ['xdotool', ['mousemove', '12', '22', 'click', '--repeat', '2', '1']],
-                ['xdotool', ['mousemove', '1', '2', 'mousedown', '1', 'mousemove', '--sync', '3', '4', 'mouseup', '1']],
-                ['xdotool', ['mousemove', '1', '2', 'mousedown', '2', 'mousemove', '--sync', '3', '4', 'mouseup', '2']],
-                ['xdotool', ['mousemove', '5', '6', 'click', '--repeat', '2', '4']],
-                ['xdotool', ['mousemove', '5', '6', 'click', '--repeat', '3', '6']],
-                ['xdotool', ['mousemove', '5', '6', 'click', '--repeat', '3', '5']],
+                ['xdotool', ['mousemove', '--', '10', '20', 'click', '1']],
+                ['xdotool', ['mousemove', '--', '11', '21', 'click', '3']],
+                ['xdotool', ['mousemove', '--', '12', '22', 'click', '--repeat', '2', '1']],
+                ['xdotool', ['mousemove', '--', '1', '2', 'mousedown', '1', 'mousemove', '--sync', '--', '3', '4', 'mouseup', '1']],
+                ['xdotool', ['mousemove', '--', '1', '2', 'mousedown', '2', 'mousemove', '--sync', '--', '3', '4', 'mouseup', '2']],
+                ['xdotool', ['mousemove', '--', '5', '6', 'click', '--repeat', '2', '4']],
+                ['xdotool', ['mousemove', '--', '5', '6', 'click', '--repeat', '3', '6']],
+                ['xdotool', ['mousemove', '--', '5', '6', 'click', '--repeat', '3', '5']],
+                ['xdotool', ['mousemove', '--', '-1', '-2', 'mousedown', '1', 'mousemove', '--sync', '--', '-3', '-4', 'mouseup', '1']],
             ])
             for (const c of calls) {
                 assert.equal(c.opt.timeoutMs, 5000, '非 type 之呼叫為固定 5 秒')
@@ -86,7 +88,22 @@ describe('bkLinux（以 execCli 替身）', () => {
             assert.deepEqual(calls.map((c) => [c.prog, c.args, c.opt.timeoutMs]), [['xdotool', ['key', '--', 'ctrl+v'], 5000]])
         })
 
-        it('[SC-D3] 鍵盤 type：ASCII 連續段走 type、控制字元與非 ASCII 走 key，順序與切段同修前', async () => {
+        it('BKL-04 鍵盤 key：單一字元之標點與非 ASCII 改為 U<碼點>；字母、數字、具名鍵與修飾鍵原樣', async () => {
+            const { b, calls } = make()
+            for (const k of ['-', 'ctrl+-', 'ctrl+shift+=', 'alt+/', '[', '中', 'a', 'Z', '0', '9', 'ctrl+z', 'Return', 'ctrl+Page_Up', 'F5']) await b.keyboardKey(k)
+            assert.deepEqual(calls.map((c) => c.args[2]), ['U2d', 'ctrl+U2d', 'ctrl+shift+U3d', 'alt+U2f', 'U5b', 'U4e2d', 'a', 'Z', '0', '9', 'ctrl+z', 'Return', 'ctrl+Page_Up', 'F5'])
+        })
+
+        it('BKL-04 鍵盤 type：CRLF 為一次 Enter，單獨之 CR、LF 各一次', async () => {
+            const { b, calls } = make()
+            for (const [s, n] of [['\r\n', 1], ['\r', 1], ['\n', 1], ['\n\r', 2], ['\r\r', 2], ['\n\n', 2], ['\r\r\n', 2], ['\r\n\r\n', 2], ['\r\n\n', 2]]) {
+                calls.length = 0
+                await b.keyboardType(s)
+                assert.deepEqual(calls.map((c) => c.args), Array(n).fill(['key', 'Return']), JSON.stringify(s))
+            }
+        })
+
+        it('[SC-D3] 鍵盤 type：ASCII 連續段走 type、控制字元與非 ASCII 走 key，依序切段', async () => {
             const { b, calls } = make()
             await b.keyboardType('ab\t中c\r\nd😀')
             assert.deepEqual(calls.map((c) => c.args), [
@@ -94,7 +111,6 @@ describe('bkLinux（以 execCli 替身）', () => {
                 ['key', 'Tab'],
                 ['key', 'U4e2d'],
                 ['type', '--clearmodifiers', '--', 'c'],
-                ['key', 'Return'],
                 ['key', 'Return'],
                 ['type', '--clearmodifiers', '--', 'd'],
                 ['key', 'U1f600'],

@@ -1,6 +1,7 @@
 // boot smoke：起 server、驗證所有路由都註冊成功（不實際操作滑鼠／鍵盤／chrome）
 import assert from 'node:assert/strict'
 import WScreenctl from '../src/WScreenctl.mjs'
+import './tools/denyBrowser.mjs'
 
 const EXPECTED = [
     'GET /health',

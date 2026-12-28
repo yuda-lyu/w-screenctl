@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -703,7 +703,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件</p>
+            <td class="description last"><p>輸入設定物件，須為一般物件。未給（undefined／null）為全部用預設；給了而非一般物件（陣列、字串、類別實例等）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）</p>
                 <h6>Properties</h6>
                 
 
@@ -1201,7 +1201,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>允許跨站呼叫之 Origin 白名單（<code>scheme://host[:port]</code>，可為陣列或逗號分隔字串，元素須為字串；不接受 <code>*</code>、<code>null</code>、含路徑者，並正規化成瀏覽器送出之 Origin 表示法），優先序：opt.allowedOrigins &gt; env SCREENCTL_ALLOWED_ORIGINS。預設空＝帶 Origin 之請求一律 403 且不輸出 CORS 標頭</p></td>
+            <td class="description last"><p>允許跨站呼叫之 Origin 白名單（<code>scheme://host[:port]</code>，可為陣列或逗號分隔字串，元素須為字串；不接受 <code>*</code>、<code>null</code>、含路徑者，並正規化成瀏覽器送出之 Origin 表示法），優先序：opt.allowedOrigins &gt; env SCREENCTL_ALLOWED_ORIGINS。空字串、純空白與元素皆為空白之陣列視為未給（改用環境變數）；空陣列為明確指定不放行任何 Origin（不看環境變數）。預設空＝帶 Origin 之請求一律 403 且不輸出 CORS 標頭</p></td>
         </tr>
 
     
@@ -1558,7 +1558,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
                 </td>
             
 
-            <td class="description last"><p>額外允許之 Host 標頭主機名稱（例：反向代理之對外名稱），優先序：opt.allowedHosts &gt; env SCREENCTL_ALLOWED_HOSTS。綁迴路位址時另內建 localhost、127.0.0.1、[::1]；綁非迴路位址且未設時不檢查 Host</p></td>
+            <td class="description last"><p>額外允許之 Host 標頭主機名稱（例：反向代理之對外名稱），優先序：opt.allowedHosts &gt; env SCREENCTL_ALLOWED_HOSTS。空字串、純空白與元素皆為空白之陣列視為未給（改用環境變數）；空陣列為明確指定不追加（不看環境變數）。綁迴路位址時另內建 localhost、127.0.0.1、[::1]；綁非迴路位址且未設時不檢查 Host</p></td>
         </tr>
 
     
@@ -1801,6 +1801,142 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 
     
 
+    <h4 class="name" id="checkOpt"><span class="type-signature"></span>checkOpt<span class="signature">(opt)</span><span class="type-signature"></span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>檢查設定物件：未給（undefined、null）為全部用預設；給了而非一般物件（陣列、字串、類別實例、函數等）一律拒絕啟動，
+不靜默以全部預設值啟動。訊息不含所給之值</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line57">line 57</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>opt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">*</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>WScreenctl 之 opt</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="createAuditLogger"><span class="type-signature"></span>createAuditLogger<span class="signature">(cfg, deps<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
@@ -1814,10 +1950,11 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     <dd class="tag-description"><ul class="dummy"><li><p>建立紀錄寫入器：同步 append（一筆一行，不交錯）、超過 maxBytes 即輪替（保留 keep 份舊檔）；
 任何寫檔失敗都不丟例外（不得使請求失敗），連續失敗只警告一次，恢復成功後再失敗才再警告</p>
 <ul>
-<li>檔案於首次寫入才建立（目錄 0700、檔案 0600，POSIX；既有檔案若權限寬於 0600 會於首次寫入後收緊，既有目錄不改）</li>
+<li>檔案於首次寫入才建立（目錄 0700、檔案 0600，POSIX；既有之目前檔與各輪替檔若權限寬於 0600 會於首次寫入後收緊，既有目錄不改）</li>
 <li>每次寫入前重新取得實際檔案大小（不快取）：部分寫入、外部截斷、同檔多寫入者都不會讓上限失準</li>
-<li>輪替：先把目前檔改名為暫存檔（此步失敗時其他檔都沒動，之後可重試），再 <code>file.(keep-1)</code>→<code>file.keep</code>…，最後暫存檔→<code>file.1</code>；中途失敗會把目前檔還原。
-<code>keep=0</code> 則超過上限即清掉重寫。首次寫入時順便刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）。輪替失敗時丟棄新紀錄，使檔案維持有界</li>
+<li>輪替：目前檔→暫存名、<code>file.keep</code>→暫存名、<code>file.(keep-1)</code>→<code>file.keep</code>…、目前檔之暫存名→<code>file.1</code>，全部成功後才刪除最舊一份；
+任一步失敗即依相反次序全部改回原名，丟棄新紀錄（檔案維持有界）。連改回也失敗者，下一次寫入時先改回再繼續。
+<code>keep=0</code> 則超過上限即清掉重寫。首次寫入時順便刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）</li>
 <li>單筆即超過上限者仍完整寫入（不拆行、不丟棄）。調降 maxBytes 後，既有的較大舊檔不會被截斷，隨輪替自然汰換</li>
 <li>append 失敗（可能留下半行）後，下一筆前置換行，使該筆仍可獨立解析</li>
 <li><code>redact</code>：目前的 token 等機密全文；寫入前會自序列化後的整行清除（含 JSON 跳脫形式），不論它經由哪個載體進到紀錄項
@@ -1828,7 +1965,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line317">line 317</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line318">line 318</a>
     </li></ul></dd>
     
 
@@ -2656,7 +2793,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line221">line 221</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line242">line 242</a>
     </li></ul></dd>
     
 
@@ -2907,7 +3044,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line203">line 203</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line224">line 224</a>
     </li></ul></dd>
     
 
@@ -3157,7 +3294,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line416">line 416</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line436">line 436</a>
     </li></ul></dd>
     
 
@@ -3312,7 +3449,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line183">line 183</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line204">line 204</a>
     </li></ul></dd>
     
 
@@ -3650,7 +3787,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line237">line 237</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line258">line 258</a>
     </li></ul></dd>
     
 
@@ -4147,7 +4284,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line146">line 146</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line167">line 167</a>
     </li></ul></dd>
     
 
@@ -4331,7 +4468,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line294">line 294</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line315">line 315</a>
     </li></ul></dd>
     
 
@@ -4655,7 +4792,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line169">line 169</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line190">line 190</a>
     </li></ul></dd>
     
 
@@ -5376,7 +5513,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:48:25 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 22:24:13 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

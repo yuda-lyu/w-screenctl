@@ -1,8 +1,10 @@
 // 測試輔助：api 測試共用之伺服器啟停、環境隔離、console 攔截
 // 隔離原則：測試期間 SCREENCTL_*、PORT、CHROME_USER_DATA 清空；HOME／USERPROFILE 可指到測試專用夾（os.homedir() 於 Windows 讀 USERPROFILE、POSIX 讀 HOME），
 // 且每個由 start() 啟動之伺服器預設帶一個測試夾內的 auditLogFile，絕不寫入真實使用者目錄。
+// 瀏覽器：匯入即裝上底層之拒絕替身（denyBrowser.mjs），用本輔助之測試檔不必另行匯入。
 import WScreenctl from '../../src/WScreenctl.mjs'
 import { consoleText } from './consoleText.mjs'
+import './denyBrowser.mjs'
 
 const isScreenctlEnv = (k) => k.startsWith('SCREENCTL_') || k === 'PORT' || k === 'CHROME_USER_DATA'
 

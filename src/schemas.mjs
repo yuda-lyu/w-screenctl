@@ -1,5 +1,6 @@
 import Joi from 'joi'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import { isKnownKeys } from './util/keyAlias.mjs'
 
 
 // 共用片段
@@ -80,8 +81,9 @@ export const schemaSystemMouseScroll = Joi.object({
     amount: sAmount,
 })
 
-// 系統級鍵盤
-export const schemaSystemKeyboardKey = Joi.object({ keys: sKeys })
+// 系統級鍵盤：鍵名於呼叫後端之前檢查，兩平台同一份判定；訊息不含輸入值
+const sSystemKeys = sKeys.custom((v, helpers) => (isKnownKeys(v) ? v : helpers.message({ custom: '"keys" has an unknown key name' })))
+export const schemaSystemKeyboardKey = Joi.object({ keys: sSystemKeys })
 export const schemaSystemKeyboardType = Joi.object({
     text: Joi.string().min(0).max(100000).required(),
 })

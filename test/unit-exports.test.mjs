@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import './tools/denyBrowser.mjs'
 
 // 以 package.json 之 main 為對象:即 `require('w-screenctl')` 解析到的檔(本套件無 exports 欄位)
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))

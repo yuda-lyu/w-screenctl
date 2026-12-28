@@ -2,9 +2,9 @@
 //   - 修飾鍵 → 小寫（ctrl / shift / alt / super）
 //   - 特殊鍵 → X11 keysym 標準（Return / BackSpace / Page_Up / space ...）
 //   - F1~F24 → 大寫 F + 數字
-//   - 單字元、未知 token → 原樣傳出
+//   - 單字元、未知 token → 原樣傳出（未知者於 /keyboard/key 之驗證即以 isKnownKeys 擋下）
 // 正規化後的字串送入 backend 兩邊都通：
-//   linux: 直接餵給 xdotool key
+//   linux: 餵給 xdotool key（標點等單一字元由 bkLinux 改寫為 U<碼點>）
 //   win32: 餵給 w-mousekey sendCombo（內部 lowercase 後查表，相容）
 
 const ALIAS = {
@@ -77,4 +77,16 @@ export function normalizeKey(combo) {
         throw new TypeError(`normalizeKey: expected string, got ${combo === null ? 'null' : typeof combo}`)
     }
     return combo.split('+').map((t) => normalizeToken(t.trim())).join('+')
+}
+
+const MODIFIERS = ['ctrl', 'shift', 'alt', 'super']
+const RE_CHAR = /^[^\p{C}\p{Z}]$/u // 可印之單一字元（不含控制字元、空白、半個代理對）
+
+// 系統級按鍵是否可用：`修飾鍵+…+鍵`，修飾鍵可省略；鍵為上表所列者或單一可印字元（UTF-16 一個單位）。
+// 兩平台同一份判定，於呼叫後端之前檢查：兩端之工具各有自己之鍵名，不使同一鍵名在一個平台可用、在另一個平台失敗
+export function isKnownKeys(combo) {
+    const parts = normalizeKey(combo).split('+')
+    const key = parts.pop()
+    if (!parts.every((t) => MODIFIERS.includes(t))) return false
+    return Object.hasOwn(ALIAS, key.toLowerCase()) || (key.length === 1 && RE_CHAR.test(key))
 }

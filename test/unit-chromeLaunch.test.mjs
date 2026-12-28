@@ -12,6 +12,7 @@ import path from 'path'
 import wpw from 'w-playwright'
 import ChromeManager from '../src/chromeManager.mjs'
 import failInfo from '../src/util/failInfo.mjs'
+import './tools/denyBrowser.mjs'
 
 const TMP = path.resolve('test/_tmp/unit-chromeLaunch')
 const INFO = wpw.getPlaywrightInfo()

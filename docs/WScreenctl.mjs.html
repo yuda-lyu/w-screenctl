@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -53,7 +53,7 @@ import cache from 'wsemi/src/cache.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
-import { errText } from './util/errText.mjs'
+import { errTextMasked } from './util/errText.mjs'
 import { normalizeKey } from './util/keyAlias.mjs'
 import genLane from './util/genLane.mjs'
 import splitKeys from './util/splitKeys.mjs'
@@ -63,7 +63,7 @@ import ChromeManager from './chromeManager.mjs'
 import genGate from './genGate.mjs'
 import genRouteFactory from './routeFactory.mjs'
 import * as S from './schemas.mjs'
-import { resolvePort, resolveUserData, resolveSecurity, describeSecurity, persistToken } from './security.mjs'
+import { checkOpt, resolvePort, resolveUserData, resolveSecurity, describeSecurity, persistToken } from './security.mjs'
 import { createAuditLogger, summarizeParams } from './auditLog.mjs'
 
 
@@ -101,7 +101,7 @@ const PAGE_SCROLL_STEP = 100
  * /chrome/evaluate 只記 script 長度與 SHA-256；網址去除查詢字串；單一可印字元之按鍵不記字面）；拒絕事件記拒絕原因（denied）。**token、請求本體一律不記**。
  * 紀錄檔超過上限即輪替；寫檔失敗不影響請求（console 警告一次）。可關閉系統級端點（`enableSystem: false`）供只需操控 Chrome 之情境。
  *
- * @param {Object} [opt={}] 輸入設定物件
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件。未給（undefined／null）為全部用預設；給了而非一般物件（陣列、字串、類別實例等）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）
  * @param {Integer} [opt.port=7000] 服務監聽 port（1~65535 之整數，不含 0；數字或十進位數字字串），優先序：env PORT > opt.port > 7000。未給（undefined／null／空白字串）才使用下一個來源；給了而無效即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error，不再改用 7000）
  * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data。選項未給（undefined／null）才使用預設；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）。環境變數為空字串或純空白視為未給；環境變數已給時不檢查選項
  * @param {String} [opt.host='127.0.0.1'] 監聽位址，優先序：opt.host > env SCREENCTL_HOST > 127.0.0.1。非迴路位址（如 0.0.0.0）且未提供 token 時拒絕啟動
@@ -113,7 +113,7 @@ const PAGE_SCROLL_STEP = 100
  * @param {String} [opt.auditLogFile] 操作紀錄檔路徑，優先序：opt.auditLogFile > env SCREENCTL_AUDIT_LOG_FILE > `&lt;家目錄>/.w-screenctl/audit-&lt;port>.jsonl`（與 token 檔同目錄；host 非預設時為 `audit-&lt;host>-&lt;port>.jsonl`）。選項給了而無效之處置同 tokenFile，不論 auditLog 是否關閉都檢查。檔案於首次寫入才建立；POSIX 為 0600（目錄 0700）。一個紀錄檔請只給一個實例寫入
  * @param {Integer} [opt.auditLogMaxBytes=5242880] 單一紀錄檔上限（位元組，1024~1073741824），優先序：opt.auditLogMaxBytes > env SCREENCTL_AUDIT_LOG_MAX_BYTES。超過即輪替
  * @param {Integer} [opt.auditLogKeep=5] 輪替保留份數（0~100；`audit.jsonl.1` 為最新的舊檔），優先序：opt.auditLogKeep > env SCREENCTL_AUDIT_LOG_KEEP。總量上限約 (keep + 1) × auditLogMaxBytes；0＝不留舊檔
- * @param {Array&lt;String>|String} [opt.allowedOrigins=[]] 允許跨站呼叫之 Origin 白名單（`scheme://host[:port]`，可為陣列或逗號分隔字串，元素須為字串；不接受 `*`、`null`、含路徑者，並正規化成瀏覽器送出之 Origin 表示法），優先序：opt.allowedOrigins > env SCREENCTL_ALLOWED_ORIGINS。預設空＝帶 Origin 之請求一律 403 且不輸出 CORS 標頭
+ * @param {Array&lt;String>|String} [opt.allowedOrigins=[]] 允許跨站呼叫之 Origin 白名單（`scheme://host[:port]`，可為陣列或逗號分隔字串，元素須為字串；不接受 `*`、`null`、含路徑者，並正規化成瀏覽器送出之 Origin 表示法），優先序：opt.allowedOrigins > env SCREENCTL_ALLOWED_ORIGINS。空字串、純空白與元素皆為空白之陣列視為未給（改用環境變數）；空陣列為明確指定不放行任何 Origin（不看環境變數）。預設空＝帶 Origin 之請求一律 403 且不輸出 CORS 標頭
  * @param {Integer} [opt.maxConcurrent=10] 頁面截圖、導頁、evaluate 合計之同時執行數（1~4294967295）。頁面輸入、系統級輸入、系統截圖、Chrome 開關四類各一次只執行一個，不受此設定影響。給了而無效者改用預設（以下四項同）
  * @param {Integer} [opt.maxQueue=50] 每一類操作之等候數（0~4294967295；0 為不等候）；已滿即回 503 `BUSY`
  * @param {Integer} [opt.queueTimeoutMs=60000] 等候開始執行之最長毫秒數（1~2147483647）；逾時回 503 `QUEUE_TIMEOUT`，該操作不執行
@@ -122,10 +122,13 @@ const PAGE_SCROLL_STEP = 100
  * @param {Boolean} [opt.debug=false] 恰為 true 時，maxConcurrent、maxQueue、queueTimeoutMs、logDetail、funLog 給了而無效者各提示一次（不含所給之值）
  * @param {Object} [opt.backend] 進階／測試用：以替身取代系統級後端（須提供 screenshot、mouseClick、mouseDblClick、mouseDrag、mouseScroll、keyboardKey、keyboardType、getMemoryInfo）；預設依平台使用 bkWin／bkLinux。`keyboardType(text, { isLate })` 之 `isLate()` 於時限到期後為 true，分段送出者須於每段之前檢查
  * @param {Object} [opt.chromeManager] 進階／測試用：以替身取代 Chrome 管理器（須提供 isOpen、snapshot、withPage、open、close、shutdown）；預設使用內建 ChromeManager
- * @param {Array&lt;String>|String} [opt.allowedHosts=[]] 額外允許之 Host 標頭主機名稱（例：反向代理之對外名稱），優先序：opt.allowedHosts > env SCREENCTL_ALLOWED_HOSTS。綁迴路位址時另內建 localhost、127.0.0.1、[::1]；綁非迴路位址且未設時不檢查 Host
+ * @param {Array&lt;String>|String} [opt.allowedHosts=[]] 額外允許之 Host 標頭主機名稱（例：反向代理之對外名稱），優先序：opt.allowedHosts > env SCREENCTL_ALLOWED_HOSTS。空字串、純空白與元素皆為空白之陣列視為未給（改用環境變數）；空陣列為明確指定不追加（不看環境變數）。綁迴路位址時另內建 localhost、127.0.0.1、[::1]；綁非迴路位址且未設時不檢查 Host
  * @returns {Promise&lt;Server>} Hapi server 實例。要自加路由者須用 `server.app.gate.route({ …, gate: 'public' })` 或 `gate: 'login'`（須 token）；直接以 `server.route` 加入者一律回 403 `UNDECLARED`。`server.app.gate.table()` 列出全部路由與其宣告
  */
 async function WScreenctl(opt = {}) {
+
+    // 設定物件給了而非一般物件即以 SCREENCTL_CONFIG 拒絕啟動（先於其他設定，不讀取檔案、不佔用 port）
+    checkOpt(opt)
 
     // 監聽埠：env PORT > opt.port > 7000；未給（undefined／null／空白字串）才往下一個來源找，給了而無效（非 1~65535 之整數）即以 SCREENCTL_CONFIG 拒絕啟動
     const port = resolvePort(get(opt, 'port', null), process.env.PORT)
@@ -425,7 +428,7 @@ async function WScreenctl(opt = {}) {
             await server.stop({ timeout: 3000 }).catch(() => {})
             const why = err &amp;&amp; err.code === 'EEXIST'
                 ? 'the file was created by another process while this one was starting (give each instance its own tokenFile, or restart to read it)'
-                : errText(err)
+                : errTextMasked(err)
             throw genErr('SCREENCTL_CONFIG', `refusing to start: cannot write generated token to "${sec.tokenFile}": ${why}. Set option "tokenFile" / env SCREENCTL_TOKEN_FILE to a writable path, or provide a token.`)
         }
     }
@@ -476,19 +479,32 @@ async function WScreenctl(opt = {}) {
             await chromeManager.shutdown()
         }
         catch (err) {
-            console.error('[shutdown] chromeManager.shutdown failed:', errText(err))
+            console.error('[shutdown] chromeManager.shutdown failed:', errTextMasked(err))
         }
         try {
             await server.stop({ timeout: 10000 })
         }
         catch (err) {
-            console.error('[shutdown] server.stop failed:', errText(err))
+            console.error('[shutdown] server.stop failed:', errTextMasked(err))
         }
         clearTimeout(hardKillTimer)
         process.exit(0)
     }
-    process.once('SIGTERM', () => gracefulShutdown('SIGTERM'))
-    process.once('SIGINT', () => gracefulShutdown('SIGINT'))
+
+    // 停止訊號只在伺服器執行期間監聽：停止後（含使用端直接呼叫 server.stop()）即移除，不再因訊號結束行程；再次啟動時重新監聽
+    const onTerm = () => gracefulShutdown('SIGTERM')
+    const onInt = () => gracefulShutdown('SIGINT')
+    const listenSignals = () => {
+        process.once('SIGTERM', onTerm)
+        process.once('SIGINT', onInt)
+    }
+    const unlistenSignals = () => {
+        process.off('SIGTERM', onTerm)
+        process.off('SIGINT', onInt)
+    }
+    listenSignals()
+    server.ext('onPostStart', listenSignals)
+    server.ext('onPostStop', unlistenSignals)
 
     server.gracefulShutdown = () => gracefulShutdown('manual')
 
@@ -513,7 +529,7 @@ export default WScreenctl
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:48:25 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 22:24:13 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
