@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
     
 </nav>
 
@@ -49,7 +49,7 @@
 import fs from 'fs'
 import path from 'path'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
-import { errText } from './util/errText.mjs'
+import { errTextMasked } from './util/errText.mjs'
 import failCode from './util/failCode.mjs'
 
 
@@ -341,10 +341,11 @@ function getOutcome(kind, status, gate, opResult) {
  * 建立紀錄寫入器：同步 append（一筆一行，不交錯）、超過 maxBytes 即輪替（保留 keep 份舊檔）；
  * 任何寫檔失敗都不丟例外（不得使請求失敗），連續失敗只警告一次，恢復成功後再失敗才再警告
  *
- * - 檔案於首次寫入才建立（目錄 0700、檔案 0600，POSIX；既有檔案若權限寬於 0600 會於首次寫入後收緊，既有目錄不改）
+ * - 檔案於首次寫入才建立（目錄 0700、檔案 0600，POSIX；既有之目前檔與各輪替檔若權限寬於 0600 會於首次寫入後收緊，既有目錄不改）
  * - 每次寫入前重新取得實際檔案大小（不快取）：部分寫入、外部截斷、同檔多寫入者都不會讓上限失準
- * - 輪替：先把目前檔改名為暫存檔（此步失敗時其他檔都沒動，之後可重試），再 `file.(keep-1)`→`file.keep`…，最後暫存檔→`file.1`；中途失敗會把目前檔還原。
- *   `keep=0` 則超過上限即清掉重寫。首次寫入時順便刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）。輪替失敗時丟棄新紀錄，使檔案維持有界
+ * - 輪替：目前檔→暫存名、`file.keep`→暫存名、`file.(keep-1)`→`file.keep`…、目前檔之暫存名→`file.1`，全部成功後才刪除最舊一份；
+ *   任一步失敗即依相反次序全部改回原名，丟棄新紀錄（檔案維持有界）。連改回也失敗者，下一次寫入時先改回再繼續。
+ *   `keep=0` 則超過上限即清掉重寫。首次寫入時順便刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）
  * - 單筆即超過上限者仍完整寫入（不拆行、不丟棄）。調降 maxBytes 後，既有的較大舊檔不會被截斷，隨輪替自然汰換
  * - append 失敗（可能留下半行）後，下一筆前置換行，使該筆仍可獨立解析
  * - `redact`：目前的 token 等機密全文；寫入前會自序列化後的整行清除（含 JSON 跳脫形式），不論它經由哪個載體進到紀錄項
@@ -368,7 +369,9 @@ export function createAuditLogger(cfg, deps = {}) {
     const file = cfg.file
     const maxBytes = cfg.maxBytes === undefined ? DEFAULT_AUDIT_MAX_BYTES : cfg.maxBytes
     const keep = cfg.keep === undefined ? DEFAULT_AUDIT_KEEP : cfg.keep
+    // 輪替期間之暫時名稱：目前檔、最舊一份
     const tmpFile = `${file}.rotating`
+    const oldFile = `${file}.dropping`
     // 須自紀錄清除之機密：長度不足 8 者不處理（避免誤傷一般字樣）；以 { value, label } 登錄，使清除後之字樣維持 &lt;redacted>
     const secrets = []
     for (const s of Array.isArray(cfg.redact) ? cfg.redact : []) {
@@ -384,7 +387,7 @@ export function createAuditLogger(cfg, deps = {}) {
         if (failing) return
         failing = true
         try {
-            warn(`[audit] cannot write audit log "${file}": ${errText(err)} (control actions keep working; this warning is not repeated until a write succeeds)`)
+            warn(`[audit] cannot write audit log "${file}": ${errTextMasked(err)} (control actions keep working; this warning is not repeated until a write succeeds)`)
         }
         catch {}
     }
@@ -394,24 +397,39 @@ export function createAuditLogger(cfg, deps = {}) {
     // 前提：maskDiagText 對超過 20000 字元之輸入會截斷（接 …(len=N)），而一筆紀錄之各欄皆有上限（最壞約數千字元，見 unit-audit 之長度前提案）
     const scrub = (line) => (secrets.length > 0 ? maskDiagText(line, secrets, { credPatterns: false }) : line)
 
+    // 本次輪替已完成之改名 [原名, 新名]；輪替完成即清空，改不回者留到下一次寫入再試
+    let moves = []
+    const move = (from, to) => {
+        fsApi.renameSync(from, to)
+        moves.push([from, to])
+    }
+
+    // 依相反次序改回原名；原名已由他人重新建立，或檔案已不在者略過
+    const undo = () => {
+        while (moves.length > 0) {
+            const [from, to] = moves[moves.length - 1]
+            if (fsApi.existsSync(to) &amp;&amp; !fsApi.existsSync(from)) fsApi.renameSync(to, from)
+            moves.pop()
+        }
+    }
+
+    // 要嘛全部完成，要嘛檔案與名稱全部回到輪替之前：先只改名，全部成功後才刪除最舊一份
     const rotate = () => {
-        fsApi.rmSync(tmpFile, { force: true }) // 前次異常中斷殘留者
-        fsApi.renameSync(file, tmpFile) // 最先動目前檔：此步失敗（最常見：檔案被其他程式占用）時，其他輪替檔都還沒動
+        // 上次行程於輪替中途結束所殘留者
+        fsApi.rmSync(tmpFile, { force: true })
+        fsApi.rmSync(oldFile, { force: true })
         try {
-            if (keep > 0) {
-                fsApi.rmSync(`${file}.${keep}`, { force: true })
-                for (let i = keep - 1; i >= 1; i--) {
-                    if (fsApi.existsSync(`${file}.${i}`)) fsApi.renameSync(`${file}.${i}`, `${file}.${i + 1}`)
-                }
-                fsApi.renameSync(tmpFile, `${file}.1`)
+            move(file, tmpFile) // 最先動目前檔：此步失敗（最常見：檔案被其他程式占用）時，其他輪替檔都還沒動
+            for (let i = keep; i >= 1; i--) {
+                if (fsApi.existsSync(`${file}.${i}`)) move(`${file}.${i}`, i === keep ? oldFile : `${file}.${i + 1}`)
             }
-            else {
-                fsApi.rmSync(tmpFile, { force: true })
-            }
+            if (keep > 0) move(tmpFile, `${file}.1`)
+            fsApi.rmSync(keep > 0 ? oldFile : tmpFile, { force: true })
+            moves = []
         }
         catch (err) {
             try {
-                if (!fsApi.existsSync(file) &amp;&amp; fsApi.existsSync(tmpFile)) fsApi.renameSync(tmpFile, file) // 還原目前檔
+                undo()
             }
             catch {}
             throw err
@@ -434,15 +452,17 @@ export function createAuditLogger(cfg, deps = {}) {
         }
     }
 
-    // mode 參數只對「新建」的檔案生效；既有檔案若寬於 0600 則收緊（POSIX，盡力而為）
+    // mode 參數只對「新建」的檔案生效；既有之目前檔與各輪替檔若寬於 0600 則收緊（POSIX，盡力而為）
     const tightenMode = () => {
         if (modeChecked || platform === 'win32') return
         modeChecked = true
-        try {
-            const st = fsApi.statSync(file)
-            if (st.mode &amp; 0o077) fsApi.chmodSync(file, 0o600)
+        for (let i = 0; i &lt;= keep; i++) {
+            const f = i === 0 ? file : `${file}.${i}`
+            try {
+                if (fsApi.statSync(f).mode &amp; 0o077) fsApi.chmodSync(f, 0o600)
+            }
+            catch {}
         }
-        catch {}
     }
 
     const write = (entry) => {
@@ -462,6 +482,7 @@ export function createAuditLogger(cfg, deps = {}) {
                 pruned = true
                 prune()
             }
+            undo() // 前一次輪替失敗而尚未改回者；仍改不回則丟棄此筆，不另開新檔
             let size = 0
             try {
                 size = fsApi.statSync(file).size
@@ -506,7 +527,7 @@ export function createAuditLogger(cfg, deps = {}) {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:48:25 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 22:24:13 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
