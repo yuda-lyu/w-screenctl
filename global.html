@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
     
 </nav>
 
@@ -145,13 +145,14 @@ chromeState-tagged Error，由 failInfo 歸為 CHROME_NOT_OPEN。</p>
 w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
 啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。</p>
+<p>關閉只在確定 Chrome 已關完時才算成功：失敗或尚未關完者拋 code 為 E_CLOSE_FAILED 之錯誤（failInfo 歸為 CLOSE_FAILED），再次關閉則繼續等同一次。</p>
 <p>會送給請求端之 <code>gotoError</code>、<code>lastError</code> 一律為 failInfo 之固定文字；原文只進伺服端紀錄（wsemi getDiag：logDetail 為 true 才輸出至主控台，給了 funLog 者交給它）。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="chromeManager.mjs.html">chromeManager.mjs</a>, <a href="chromeManager.mjs.html#line32">line 32</a>
+        <a href="chromeManager.mjs.html">chromeManager.mjs</a>, <a href="chromeManager.mjs.html#line34">line 34</a>
     </li></ul></dd>
     
 
@@ -202,6 +203,7 @@ chromeState-tagged Error，由 failInfo 歸為 CHROME_NOT_OPEN。</p>
 w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwright 預設＋守門功能 AutofillAiWalletPrivatePasses＋本套件之 Translate），
 避免 Windows 上 Chrome 153 起每啟動一次即以錯誤密碼替目前使用者呼叫一次 LogonUser（10 分鐘內 10 次即鎖定帳號）。
 啟動失敗之錯誤為 w-playwright 之固定詞彙（帶 code，如 E_LAUNCH、E_LAUNCH_TIMEOUT、E_ENV、E_LOGON_GUARD），不含 Playwright 原訊息。</p>
+<p>關閉只在確定 Chrome 已關完時才算成功：失敗或尚未關完者拋 code 為 E_CLOSE_FAILED 之錯誤（failInfo 歸為 CLOSE_FAILED），再次關閉則繼續等同一次。</p>
 <p>會送給請求端之 <code>gotoError</code>、<code>lastError</code> 一律為 failInfo 之固定文字；原文只進伺服端紀錄（wsemi getDiag：logDetail 為 true 才輸出至主控台，給了 funLog 者交給它）。</p>
 </div>
 
@@ -574,7 +576,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 <p>零信任設計：caller 可任意 retry / 中斷 / agent swap，server 維持自洽狀態。所有 chrome lifecycle
 透過 ChromeManager 序列化；所有操作經由 routeFactory 限制同時執行數與時限；所有 payload 經 Joi 驗證。</p>
 <p>失敗之回覆一律為 <code>{ ok: false, error, code, retry }</code> 加對應之狀態碼：欄位不合與鍵名不認得 400 <code>VALIDATION</code>、Chrome 未開啟 503 <code>CHROME_NOT_OPEN</code>、
-名額已滿或等候逾時 503 <code>BUSY</code>／<code>QUEUE_TIMEOUT</code>、停止中 503 <code>STOPPING</code>、逾時 504 <code>TIMEOUT</code>、其餘操作失敗 500 <code>UNKNOWN</code>。
+名額已滿或等候逾時 503 <code>BUSY</code>／<code>QUEUE_TIMEOUT</code>、停止中 503 <code>STOPPING</code>、逾時 504 <code>TIMEOUT</code>、Chrome 關閉失敗或未關完 500 <code>CLOSE_FAILED</code>、其餘操作失敗 500 <code>UNKNOWN</code>。
 <code>error</code> 為固定文字，不帶例外原文（<code>/chrome/evaluate</code> 之腳本自己之錯誤除外）；原文見 <code>logDetail</code>、<code>funLog</code></p>
 <p>預設安全（請求之驗證由自有套件 w-serv-gate 負責，每條路由皆宣告誰能使用）：</p>
 <ul>
@@ -594,7 +596,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line81">line 81</a>
+        <a href="WScreenctl.mjs.html">WScreenctl.mjs</a>, <a href="WScreenctl.mjs.html#line82">line 82</a>
     </li></ul></dd>
     
 
@@ -1636,7 +1638,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line253">line 253</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line252">line 252</a>
     </li></ul></dd>
     
 
@@ -1954,7 +1956,9 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 <li>每次寫入前重新取得實際檔案大小（不快取）：部分寫入、外部截斷、同檔多寫入者都不會讓上限失準</li>
 <li>輪替：目前檔→暫存名、<code>file.keep</code>→暫存名、<code>file.(keep-1)</code>→<code>file.keep</code>…、目前檔之暫存名→<code>file.1</code>，全部成功後才刪除最舊一份；
 任一步失敗即依相反次序全部改回原名，丟棄新紀錄（檔案維持有界）。連改回也失敗者，下一次寫入時先改回再繼續。
-<code>keep=0</code> 則超過上限即清掉重寫。首次寫入時順便刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）</li>
+<code>keep=0</code> 則超過上限即清掉重寫</li>
+<li>首次寫入後刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）：先寫紀錄再刪，刪不掉者不影響紀錄，只警告一次（同一原因不重複），
+每次輪替後再試，全部刪完即不再檢查</li>
 <li>單筆即超過上限者仍完整寫入（不拆行、不丟棄）。調降 maxBytes 後，既有的較大舊檔不會被截斷，隨輪替自然汰換</li>
 <li>append 失敗（可能留下半行）後，下一筆前置換行，使該筆仍可獨立解析</li>
 <li><code>redact</code>：目前的 token 等機密全文；寫入前會自序列化後的整行清除（含 JSON 跳脫形式），不論它經由哪個載體進到紀錄項
@@ -1965,7 +1969,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line318">line 318</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line319">line 319</a>
     </li></ul></dd>
     
 
@@ -3294,7 +3298,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line436">line 436</a>
+        <a href="security.mjs.html">security.mjs</a>, <a href="security.mjs.html#line428">line 428</a>
     </li></ul></dd>
     
 
@@ -3604,7 +3608,7 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="util_failInfo.mjs.html">util/failInfo.mjs</a>, <a href="util_failInfo.mjs.html#line99">line 99</a>
+        <a href="util_failInfo.mjs.html">util/failInfo.mjs</a>, <a href="util_failInfo.mjs.html#line100">line 100</a>
     </li></ul></dd>
     
 
@@ -3758,6 +3762,141 @@ w-playwright 於命令列恰給一個 <code>--disable-features</code>（Playwrig
 </dl>
 
     
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="listenExit"><span class="type-signature"></span>listenExit<span class="signature">(finish)</span><span class="type-signature"></span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>實例開始執行：登記其收尾函數；第一個登記時才監聽停止訊號</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="util_exitAll.mjs.html">util/exitAll.mjs</a>, <a href="util_exitAll.mjs.html#line21">line 21</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>finish</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>收尾函數，回傳 Promise，不拋錯；同一實例每次須給同一個函數</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -4126,7 +4265,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line113">line 113</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line112">line 112</a>
     </li></ul></dd>
     
 
@@ -4994,7 +5133,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line48">line 48</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line49">line 49</a>
     </li></ul></dd>
     
 
@@ -5152,7 +5291,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line190">line 190</a>
+        <a href="auditLog.mjs.html">auditLog.mjs</a>, <a href="auditLog.mjs.html#line189">line 189</a>
     </li></ul></dd>
     
 
@@ -5494,6 +5633,141 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 
 
         
+            
+
+    
+
+    <h4 class="name" id="unlistenExit"><span class="type-signature"></span>unlistenExit<span class="signature">(finish)</span><span class="type-signature"></span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>實例已停止：移除其登記；沒有執行中之實例時移除監聽，不再因訊號結束行程</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="util_exitAll.mjs.html">util/exitAll.mjs</a>, <a href="util_exitAll.mjs.html#line34">line 34</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>finish</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>登記時所給之收尾函數</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        
     
 
     
@@ -5513,7 +5787,7 @@ Windows 之 mode 位元無作用，權限取決於所在資料夾之 ACL（使�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 22:24:13 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 03:57:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
