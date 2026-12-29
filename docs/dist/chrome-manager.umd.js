@@ -1,5 +1,5 @@
 /*!
- * chrome-manager v1.0.113
+ * chrome-manager v1.0.114
  * (c) 2018-2021 yuda-lyu(semisphere)
  * Released under the MIT License.
  */
