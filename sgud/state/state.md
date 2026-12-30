@@ -1,12 +1,12 @@
 # 現況(state)
 
-只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(各分冊見其索引);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2026-12-29.`package.json` 版本 1.0.112;相依 `@hapi/hapi` ^21.4.14、`joi` ^18.3.2、`w-mousekey` ^1.0.126、`w-playwright` ^1.0.19、`w-serv-gate` ^1.0.5、`wsemi` ^1.9.129;**不依賴 `playwright`**.標[晚於 <版號>]者為該版之後之改動.
+只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(各分冊見其索引);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2026-12-30.`package.json` 版本 1.0.114;相依 `@hapi/hapi` ^21.4.15、`joi` ^18.3.2、`w-mousekey` ^1.0.128、`w-playwright` ^1.0.21、`w-serv-gate` ^1.0.7、`wsemi` ^1.9.132;**不依賴 `playwright`**.標[晚於 <版號>]者為該版之後之改動.
 
 ## 功能狀態
 
 | 功能 | 狀態 | 規則帳本 | 測試檔 | 已知缺口/待辦 |
 |---|---|---|---|---|
-| Chrome 生命週期(`/chrome/open`、`GET/DELETE /chrome`)、頁面操作(截圖、導頁、evaluate、頁面級滑鼠鍵盤) | 完成;Chrome 已自行結束後 `DELETE /chrome` 回 `closed: false` 並保留 `lastError`,主動關閉與 replace 期間不記 `context closed unexpectedly`,停止開始後排隊中之開啟一律拒絕[晚於 1.0.111;破壞性,README〈Breaking changes(1.0.111 之後的版本起)〉];`DELETE /chrome` 只在確定關完時回成功,失敗或逾 35 秒未關完者回 500 `CLOSE_FAILED`,再次送出則繼續等同一次關閉[晚於 1.0.112;破壞性,README〈Breaking changes(1.0.112 之後的版本起)〉] | LANE-01、LIMIT-01、CHR-01 | `chromeManager`、`unit-chromeClose`、`chromeRss`、`routeFactory`、`bootRoutes`、`api-lanes`、`api-failures`;`momo.e2e`(有頭＋外網,預設略過) | 關閉逾時或失敗之各情形只以替身驗,未以真 Chrome 重現;`CLOSE_FAILED` 之後 Chrome 行程是否仍在,由使用者於主機確認(本套件不主動結束該行程) |
+| Chrome 生命週期(`/chrome/open`、`GET/DELETE /chrome`)、頁面操作(截圖、導頁、evaluate、頁面級滑鼠鍵盤) | 完成;Chrome 已自行結束後 `DELETE /chrome` 回 `closed: false` 並保留 `lastError`,主動關閉與 replace 期間不記 `context closed unexpectedly`,停止開始後排隊中之開啟一律拒絕[晚於 1.0.111;破壞性,README〈Breaking changes(1.0.111 之後的版本起)〉];`DELETE /chrome` 只在確定關完時回成功,失敗或逾 35 秒未關完者回 500 `CLOSE_FAILED`,再次送出則繼續等同一次關閉[晚於 1.0.112;破壞性,README〈Breaking changes(1.0.112 之後的版本起)〉];停止時亦等先前尚未關完者(至多 35 秒,且不超過停止開始後 45 秒),replace 時前後兩個皆未關完者兩者都有結果才判定[晚於 1.0.114;破壞性,README〈Breaking changes(1.0.114 之後的版本起)〉] | LANE-01、LIMIT-01、CHR-01 | `chromeManager`、`unit-chromeClose`、`chromeRss`、`routeFactory`、`bootRoutes`、`api-lanes`、`api-failures`;`momo.e2e`(有頭＋外網,預設略過) | 關閉逾時或失敗之各情形只以替身驗,未以真 Chrome 重現;`CLOSE_FAILED` 之後 Chrome 行程是否仍在,由使用者於主機確認(本套件不主動結束該行程) |
 | 請求之關卡(w-serv-gate):Host、Origin、token、功能開關與失敗之回覆由單一出口負責;20 條路由逐條宣告權限,沒有宣告者 403 `UNDECLARED`;自加路由經 `server.app.gate.route`;請求本體之後還有不合語法之內容者,回 400 而服務照常[晚於 1.0.108] | 完成[晚於 1.0.107];破壞性,README〈Breaking changes(1.0.107 之後的版本起)〉 | GATE-01、GATE-02 | `api-permissions`、`bootRoutes`、`api-security`、`api-security-g` | — |
 | 失敗之分類與回覆:操作失敗回 4xx／5xx(不再 HTTP 200),`error` 為固定文字、不含例外原文(evaluate 腳本之錯誤例外);原文只在明示開啟 `logDetail` 或給 `funLog` 時進伺服端紀錄 | 完成[晚於 1.0.107];破壞性,同上 | FAIL-01 | `unit-failInfo`、`routeFactory`、`api-failures` | 所依賴之 Playwright、w-mousekey 文字須於升級時重查(帳本列表);w-mousekey 之鍵名錯誤沒有 `code`,只能比對文字開頭 |
 | 同時執行與等候:五類名額,等候數與等候時間有上限(`maxConcurrent` 10、`maxQueue` 50、`queueTimeoutMs` 60000);停止程序一開始即停止全部名額,關閉 Chrome 期間不再開始任何操作 | 完成[晚於 1.0.107] | LANE-01、OPT-01 | `unit-genLane`、`api-lanes` | 停止時執行中者至多再等 10 秒,不能設定 |
@@ -21,7 +21,7 @@
 | 請求目標不含路徑(含 `OPTIONS *`)或無法解析者回 400 `BAD_REQUEST`(Host、Origin 判定之後;不論方法與有無 token),並寫一筆操作紀錄(`path` 分別為空字串、`*`、`<invalid>`,不記原文) | 完成(代碼與文字於 1.0.107 之後改變,README 已載) | SEC-15、AUD-03、AUD-04 | `api-permissions` P5、P7、〈AUD-03〉、`unit-audit`、`api-security-g` R15/A03 | — |
 | `/chrome/evaluate` 預設關 | 完成(403 `EVALUATE_DISABLED`) | SEC-07 | `api-security` R07、`api-security-g`、`api-permissions` P3 | — |
 | 非迴路綁定須 token 才啟動 | 完成 | SEC-08 | `unit-security`、`api-security` R08、`api-security-g` | 「非迴路 + token 實際綁定」不在測試實跑(Windows 防火牆對話框風險),僅 unit 覆蓋 |
-| 操作紀錄(預設開):每次控制動作與被拒絕請求各一行 JSONL,參數摘要不含機敏內容,具名鍵依 `keyAlias` 之別名表原樣記下;調降保留份數後刪不掉之舊檔不影響紀錄,只警告一次,下次輪替再試[上兩項晚於 1.0.112];`status` 為實際狀態碼(沒有送出回覆者 499),失敗皆有 `code`;輪替要嘛全部完成,要嘛檔案與名稱全部回到輪替之前(中途失敗不減少既有備份);既有之各輪替檔同樣收緊為 0600[末兩項晚於 1.0.111] | 完成 | AUD-01~05、AUD-07 | `unit-audit`、`unit-auditRotate`、`api-audit`、`api-security-g`、`api-failures`、`api-lanes` | 紀錄檔 0600/目錄 0700 之實檔僅在 POSIX 驗(本機 Windows 略過,收緊之邏輯以 `fs` 替身驗);輪替失敗時丟棄新紀錄(維持有界);行程於輪替中途被終止者不還原,殘留之暫存檔於下一次輪替清除;非防竄改;來源 IP 為 socket 位址(不信 `X-Forwarded-For`) |
+| 操作紀錄(預設開):每次控制動作與被拒絕請求各一行 JSONL,參數摘要不含機敏內容,具名鍵依 `keyAlias` 之別名表原樣記下;調降保留份數後刪不掉之舊檔不影響紀錄,只警告一次,下次輪替再試[上兩項晚於 1.0.112],輪替後緊接之寫入失敗者於下一筆寫入成功後再試[晚於 1.0.114];`status` 為實際狀態碼(沒有送出回覆者 499),失敗皆有 `code`;輪替要嘛全部完成,要嘛檔案與名稱全部回到輪替之前(中途失敗不減少既有備份);既有之各輪替檔同樣收緊為 0600[末兩項晚於 1.0.111] | 完成 | AUD-01~05、AUD-07 | `unit-audit`、`unit-auditRotate`、`api-audit`、`api-security-g`、`api-failures`、`api-lanes` | 紀錄檔 0600/目錄 0700 之實檔僅在 POSIX 驗(本機 Windows 略過,收緊之邏輯以 `fs` 替身驗);輪替失敗時丟棄新紀錄(維持有界);行程於輪替中途被終止者不還原,殘留之暫存檔於下一次輪替清除;非防竄改;來源 IP 為 socket 位址(不信 `X-Forwarded-For`) |
 | 系統級端點可關閉(`enableSystem`／`SCREENCTL_ENABLE_SYSTEM=0`／`--no-system`) | 完成;預設開(與 run01 一致) | AUD-06 | `api-audit`、`unit-audit`、`api-security-g` | 真實滑鼠鍵盤動作不在測試中實跑(替身驗證) |
 | `g.mjs` 旗標(`--host --token-file --evaluate --allow-origin --allow-host --no-system --no-audit-log --audit-log-file --log-detail --help`) | 完成;刻意無 `--token` | SEC-11、AUD-05/06、OPT-01 | `api-security-g` | — |
 | `service/`(systemd、工作排程) | 已改為本機綁定 + token 由檔案/環境變數 | — | 無自動測試(設定檔) | 未於真實 systemd/排程器實跑 |
@@ -32,7 +32,7 @@
 | 整數設定(`auditLogMaxBytes`、`auditLogKeep`)改 `chkValue`;字串設定改 `trim`;設定／啟動錯誤改 `genErr` | 完成(SC2、SC3、SC6) | CFG-01、CFG-02、CFG-03 | `unit-audit`(`resolveSecurity` 之 SC2 案)、`unit-security` | `chkValue` 較舊自寫寬鬆(收 `'1e4'`、`'+5'`、`'5.0'`),已載 README |
 | 錯誤訊息取值(`errText`＝wsemi `getErrorMessage`＋`'unknown error'`);輸出到主控台、紀錄或啟動錯誤之外部錯誤另遮蔽憑證(`errTextMasked`,經 wsemi `maskDiagErr`)[後者晚於 1.0.111] | 完成;字串型 reject 記原文、`null`／`undefined`／空訊息回 `unknown error`、取值永不拋錯;檔案路徑不遮 | ERR-01 | `unit-failInfo`、`routeFactory`、`unit-audit`、`unit-security`、`api-security`、`api-shutdown` | 刻意不套:Joi 驗證失敗(訊息只含欄位名與規則)、evaluate 腳本自己之錯誤(README 載明為原文) |
 | 設定物件 `opt` 給了而非一般物件即 `SCREENCTL_CONFIG` 拒啟 | 完成[晚於 1.0.111;破壞性] | CFG-04 | `unit-security`、`api-security` | — |
-| 停止訊號(`SIGTERM`、`SIGINT`)只在伺服器執行期間監聽;使用端直接呼叫 `server.stop()` 亦移除,再次啟動時重新監聽[晚於 1.0.111].同一行程有多個實例時,全部收尾完成(或各自逾 60 秒)後才結束行程[晚於 1.0.112;破壞性] | 完成 | SIG-01 | `unit-exitAll`、`api-shutdown` | 同一行程載入兩份本套件者,兩份互不知情;真的訊號未送(以直接呼叫監聽函數代替) |
+| 停止訊號(`SIGTERM`、`SIGINT`)只在伺服器執行期間監聽;使用端直接呼叫 `server.stop()` 亦移除,再次啟動時重新監聽[晚於 1.0.111].同一行程有多個實例時,全部收尾完成(或各自逾 60 秒)後才結束行程[晚於 1.0.112;破壞性],收尾期間才登記之實例亦接著收尾,至多 20 輪[晚於 1.0.114;破壞性] | 完成 | SIG-01 | `unit-exitAll`、`api-shutdown` | 同一行程載入兩份本套件者,兩份互不知情;真的訊號未送(以直接呼叫監聽函數代替) |
 | 操作紀錄機密清除改 wsemi `maskDiagText`(輸出仍為 `<redacted>`) | 完成(SC4) | AUD-09 | `unit-audit` | 長度未滿 8 之機密照舊不遮蔽;`maskDiagText` 對超過 20000 字元之輸入截斷,單行紀錄遠低於此(測試鎖前提) |
 | Linux 後端(xdotool、import、free)改 wsemi `execCli`:失敗只拋固定詞彙(`<prog> failed`／`unavailable`／`timeout`),種類只讀結果之 `failReason`、`errorCode`(不比對 `error` 文字,無此鍵時歸 `failed`);`type` 逾時 `min(300000, 5000 + 30 × 字數)`;截圖暫存 `genTmpFilePath('png',{prefix:'sc_'})`;座標之前一律 `--`、標點鍵改 `U<碼點>`、`\r\n` 為一次 Enter[後三項晚於 1.0.111] | 完成;**Linux 真機未實跑**(本機為 Windows;以 `execCli` 替身與假 xdotool 之真 HTTP 測試驗證) | BKL-01～BKL-04 | `unit-bkLinux`、`api-bkLinux`(`test/tools/fakeBin.mjs`、`fakeBinPreload.cjs`) | **Linux 真機待驗**:①真 xdotool／ImageMagick `import` 之實際行為(含負座標之截圖範圍);②`type` 逾時之每字耗時(30 ms 為 xdotool 預設間隔 12 ms 之 2.5 倍);③`mousemove --` 接負座標、`mousemove --sync --`;④`key U<碼點>` 送出標點.`import` 無假執行檔 |
 | `/health` 之 `memory` 30 秒快取改 `cache().getProxy`;按鍵別名查表改 `Object.hasOwn` | 完成(SC11／SC-D6、SC-D1) | HLT-01、KEY-01 | `api-health`、`keyAlias` | `getProxy` 會快取 `null`,故 `fun` 內於取不到時拋錯(帳本 HLT-01) |
@@ -40,6 +40,16 @@
 | 計時器相關測試(事件同步;2026-10-30 tm-screenctl) | 完成:`api-audit`(32 個 sleep／輪詢站點→0)、`api-security-g`(`waitUp` 競爭子行程 exit、稽核落檔改 `fs.watch`、否定窗改後續請求界定)、`chromeManager`(queue 閘門、`_withDeadline` 補清計時器斷言)、`momo.e2e`(`sleep(5000)`→`readyState` 與截圖非空白之條件式重試);負載試驗工具 `test/tools/loadTrial.mjs`、`loadPreload.mjs`(整份複製自 wsemi 1.9.33 `test/tools/`,與 wsemi 版位元組全等,環境變數 `WSEMI_LT_*`,不退出失敗鍵 `(mocha did not exit)`,`--run-max` 預設 900 秒;已以本套件用法實跑);測試輔助 `respTap.mjs`、`fileWait.mjs` | TM-01~TM-08 | `api-audit`、`api-security-g`、`chromeManager`、`momo.e2e` | 沒有新增 `opt.onTrace`(稽核寫入器同步且無計時器,src 零改動);已知限制:計時器遲發之重複寫入僅由「收尾」總量守恆案抓,稽核寫入器若改非同步須先加 src 觀察回調;`momo.e2e` 有頭＋外網(預設略過),不納入負載試驗 |
 
 ## 最近一次驗證
+
+2026-12-30(fb1927,第四批外審發現之修正:停止時之殘留關閉、清理之補試、陸續登記之實例、replace 之兩個關閉、`lastError` 之文件;晚於 1.0.114;`dist/`、`docs/` 未重建):
+
+- 全套 `npm test`(平行)**874 passing / 8 pending / 0 failing**,pending 名單未變;攔安裝版瀏覽器與對外連線之守門 0 次.
+- 修前紅:3 檔對改前 `src/` 13 項失敗;4 處修正各改回舊寫法,皆轉紅.
+- 變異(改動行全部,90 項):84 被殺;其餘 6 項為 2 項補案後重跑被殺,4 項等價.
+- 計時與關閉之 4 檔連跑 20 次皆 0 失敗.
+- 發布前複驗(主控):替身 context 加假時鐘,隨機之關閉時長、結果與呼叫時刻 260 次,陸續登記之實例 400 次,現行皆 0 違反(改前之原始碼:停止時不等 41、`DELETE /chrome` 提早判失敗 3、漏收尾 256).
+- 清理做過一次而仍刪不掉舊檔者,等下一次輪替再試(維持;每筆寫入都重試會使刪不掉之舊檔拖慢每一筆紀錄).
+- 未驗:真 Chrome 之關閉逾時、真的 `SIGTERM`／`SIGINT`;其餘同下一段.
 
 2026-12-29(sc1844,外審發現之修正:關閉之成敗、清理舊紀錄、多實例結束、鍵名單一來源、去重;晚於 1.0.112;`dist/`、`docs/` 未重建):
 

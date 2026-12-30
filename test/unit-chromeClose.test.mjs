@@ -229,10 +229,10 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
         const flush = async () => {
             for (let i = 0; i < 10; i++) await tick()
         }
-        // 開始關閉並推進 ms 毫秒；回傳結果（尚無結果者為 null）
-        const closing = (m) => {
+        // 開始關閉（或停止）；回傳結果（尚無結果者為 null）
+        const closing = (m, name = 'close') => {
             const r = { v: null }
-            m.close().then((v) => {
+            m[name]().then((v) => {
                 r.v = v
             }, (err) => {
                 r.v = { code: err.code, message: err.message }
@@ -424,6 +424,176 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             finally {
                 process.off('unhandledRejection', onUnhandled)
             }
+        })
+
+        // 帳本 CHR-01：replace 時前後兩個 Chrome 皆未確定關完者，兩者都有結果後才判定
+        describe('replace：舊的關閉失敗、新的啟動逾時而仍在關閉', () => {
+            // 舊的已確定關閉失敗；新的晚到，扣住其關閉
+            const openBoth = async () => {
+                const m = genManager()
+                await open(m)
+                onClose = () => Promise.reject(new Error('close boom'))
+                const [g, gClose] = [genGateP(), genGateP()]
+                assert.equal((await launchLate(m, g, { mode: 'replace' }))?.code, 'TIMEOUT')
+                onClose = () => gClose.p
+                g.open()
+                await flush()
+                assert.deepEqual(ctxs.map((c) => c.closes), [1, 1], '[前提] 兩個都已開始關閉')
+                return { m, gClose }
+            }
+
+            it('關閉等到新的也有結果才回失敗，不提早回覆', async () => {
+                const { m, gClose } = await openBoth()
+                const r = closing(m)
+                await flush()
+                assert.equal(r.v, null, '新的仍在關閉')
+                await pass(5000)
+                await pass(10000)
+                assert.equal(r.v, null, '新的仍在關閉')
+                gClose.open()
+                await flush()
+                assert.deepEqual(r.v, FAILED)
+                assert.deepEqual(ctxs.map((c) => c.closes), [1, 1], '不重新呼叫 close()')
+            })
+
+            it('新的始終關不完 → 等候之上限仍為 35 秒', async () => {
+                const { m } = await openBoth()
+                const r = closing(m)
+                await pass(5000)
+                await pass(29999)
+                assert.equal(r.v, null)
+                await pass(1)
+                assert.deepEqual(r.v, FAILED)
+            })
+        })
+
+        // README〈停止〉：停止時等先前尚未關完之 Chrome；一個實例之收尾共 60 秒，其中停止伺服器至多 10 秒
+        describe('停止時先前之關閉尚未確定關完', () => {
+            const DONE = { shutdown: true }
+            let now = null
+            beforeEach(() => {
+                now = mock.method(performance, 'now', () => 1000)
+            })
+            afterEach(() => now.mock.restore())
+
+            // DELETE 已逾 35 秒而回失敗，Chrome 仍在關閉
+            const openLeft = async () => {
+                const { m, g } = await openHeld()
+                const r = closing(m)
+                await pass(5000)
+                await pass(30000)
+                assert.deepEqual([r.v, m.isOpen()], [FAILED, false], '[前提] 已回失敗')
+                return { m, g }
+            }
+
+            it('等同一次關閉，關完才算停止完成；不重新呼叫 close()', async () => {
+                const { m, g } = await openLeft()
+                const r = closing(m, 'shutdown')
+                await pass(5000)
+                await pass(10000)
+                assert.equal(r.v, null, '仍在關閉')
+                g.open()
+                await flush()
+                assert.deepEqual(r.v, DONE)
+                assert.deepEqual([ctxs[0].closes, m.context, m.snapshot()], [1, null, { state: 'closed' }])
+            })
+
+            it('啟動逾時後才出現之 Chrome 仍在關閉者亦同', async () => {
+                const m = genManager()
+                const [g, gClose] = [genGateP(), genGateP()]
+                onClose = () => gClose.p
+                assert.equal((await launchLate(m, g))?.code, 'TIMEOUT')
+                g.open()
+                await flush()
+                const r = closing(m, 'shutdown')
+                await flush()
+                assert.deepEqual([ctxs[0]?.closes, r.v], [1, null], '晚到者仍在關閉')
+                gClose.open()
+                await flush()
+                assert.deepEqual(r.v, DONE)
+            })
+
+            it('始終關不完 → 至多再等 35 秒，照常完成並警告', async () => {
+                const { m } = await openLeft()
+                const lines = []
+                console.error = (s) => lines.push(s)
+                const r = closing(m, 'shutdown')
+                await pass(5000)
+                await pass(29999)
+                assert.equal(r.v, null)
+                await pass(1)
+                assert.deepEqual(r.v, DONE)
+                assert.equal(lines.length, 1)
+                assert.match(lines[0], /context\.close failed; chromium may leak/)
+            })
+
+            it('先前之關閉已確定失敗 → 不等候，照常完成', async () => {
+                const m = genManager()
+                await open(m)
+                onClose = () => Promise.reject(new Error('close boom'))
+                await assert.rejects(m.close(), FAILED)
+                mock.timers.enable({ apis: ['setTimeout'] })
+                const r = closing(m, 'shutdown')
+                await flush()
+                assert.deepEqual([r.v, ctxs[0].closes], [DONE, 1])
+            })
+
+            // 排隊所用之毫秒數 → 其後至多再等之毫秒數（停止開始後共 45 秒，且不超過關閉本身之 35 秒）
+            for (const [used, left] of [[9000.7, 35000], [20000, 25000], [42000.5, 2999], [45000, 0], [50000, 0]]) {
+                it(`停止前已有作業佔用 ${used} 毫秒 → 其後至多再等 ${left} 毫秒`, async () => {
+                    const { m } = await openLeft()
+                    const gate = genGateP()
+                    m._enqueue(() => gate.p)
+                    const r = closing(m, 'shutdown')
+                    await flush()
+                    now.mock.mockImplementation(() => 1000 + used)
+                    gate.open()
+                    const first = Math.min(5000, left)
+                    if (left > 0) {
+                        await pass(first - 1)
+                        assert.equal(r.v, null, '尚未到時限')
+                        await pass(1)
+                        if (left > first) {
+                            await pass(left - first - 1)
+                            assert.equal(r.v, null, '尚未到時限')
+                            await pass(1)
+                        }
+                    }
+                    await pass(0) // 時限為 0 者於下一輪計時器到期
+                    await pass(0)
+                    assert.deepEqual(r.v, DONE)
+                })
+            }
+
+            it('佔用已逾上限而先前之關閉其後已完成 → 視為已關完，不警告', async () => {
+                const { m, g } = await openLeft()
+                const lines = []
+                console.error = (s) => lines.push(s)
+                const gate = genGateP()
+                m._enqueue(() => gate.p)
+                const r = closing(m, 'shutdown')
+                now.mock.mockImplementation(() => 1000 + 50000)
+                g.open()
+                await flush()
+                gate.open()
+                await flush()
+                assert.deepEqual([r.v, m.snapshot(), lines], [DONE, { state: 'closed' }, []])
+            })
+
+            it('佔用已逾上限，於最後一次確認前才關完 → 視為已關完', async () => {
+                const { m, g } = await openLeft()
+                const gate = genGateP()
+                m._enqueue(() => gate.p)
+                const r = closing(m, 'shutdown')
+                now.mock.mockImplementation(() => 1000 + 50000)
+                await flush()
+                gate.open()
+                await pass(0) // 第一次確認：仍在關閉
+                assert.equal(r.v, null, '[前提] 尚有最後一次確認')
+                g.open()
+                await flush()
+                assert.deepEqual([r.v, m.snapshot()], [DONE, { state: 'closed' }])
+            })
         })
     })
 

@@ -125,6 +125,74 @@ describe('unit-exitAll：全部實例收尾後才結束行程', () => {
         assert.deepEqual(codes, [0, 0])
     })
 
+    it('SIG-01 收尾期間陸續登記 3 個 → 各收尾一次，全部完成後才以 0 結束', async () => {
+        const [a, b, c, d] = [genOne(), genOne(), genOne(), genOne()]
+        const calls = () => [a, b, c, d].map((one) => one.calls)
+        listenExit(a.finish)
+        const p = exitAll('manual', a.finish)
+        listenExit(b.finish)
+        a.open()
+        await flush()
+        assert.deepEqual([calls(), codes], [[1, 1, 0, 0], []], '收尾期間登記者接著收尾')
+        unlistenExit(b.finish) // 收尾完成即移除登記（伺服器停止時）
+        for (const one of [c, d]) listenExit(one.finish)
+        b.open()
+        await flush()
+        assert.deepEqual([calls(), codes], [[1, 1, 1, 1], []], '同一輪內登記之兩個一併開始')
+        c.open()
+        await flush()
+        assert.deepEqual(codes, [], '另一個尚未完成')
+        d.open()
+        await p
+        assert.deepEqual([calls(), codes, lines], [[1, 1, 1, 1], [0], ['[manual] shutting down...']])
+    })
+
+    it('SIG-01 收尾期間登記者亦各有 60 秒，自其開始收尾起算；逾時者以 1 結束，先前逾時者不因其後者完成而改為 0', async () => {
+        const [a, b] = [genOne(), genOne()]
+        listenExit(a.finish)
+        exitAll('manual', a.finish)
+        listenExit(b.finish)
+        mock.timers.tick(60000)
+        await flush()
+        assert.deepEqual([b.calls, codes, lines.slice(1)], [1, [], [HARD]], '前一個逾時後才開始')
+        mock.timers.tick(59999)
+        await flush()
+        assert.deepEqual(codes, [])
+        b.open()
+        await flush()
+        assert.deepEqual([codes, lines.slice(1)], [[1], [HARD]])
+
+        const [c, d] = [genOne(), genOne()]
+        for (const one of [a, b]) unlistenExit(one.finish)
+        listenExit(c.finish)
+        exitAll('manual', c.finish)
+        listenExit(d.finish)
+        c.open()
+        await flush()
+        mock.timers.tick(60000)
+        await flush()
+        assert.deepEqual([codes, lines.slice(3)], [[1, 1], [HARD]])
+    })
+
+    it('SIG-01 每次收尾完成又另有新實例登記 → 仍會結束，離開碼為 1', async () => {
+        let calls = 0
+        const add = () => {
+            const one = genOne()
+            const { finish } = one
+            one.finish = () => {
+                calls += 1
+                if (calls >= 200) throw new Error('test: endless') // 案本身之上限
+                add()
+                one.open()
+                return finish()
+            }
+            listenExit(one.finish)
+            return one
+        }
+        await exitAll('manual', add().finish)
+        assert.deepEqual([calls, codes], [20, [1]])
+    })
+
     it('SIG-01 其中一個逾 60 秒仍未完成 → 其餘照常完成，之後以 1 結束並印一行', async () => {
         const [a, b] = [genOne(), genOne()]
         for (const one of [a, b]) listenExit(one.finish)

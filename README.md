@@ -87,6 +87,15 @@ await server.stop({ timeout: 5000 })
 
 1.0.108 之後的版本起：請求本體之後還有不合語法之內容者，回 400 而服務照常（由 `w-serv-gate` 1.0.2 提供）。使用端不必改。
 
+### Breaking changes（1.0.114 之後的版本起）
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | 收到停止訊號或呼叫 `gracefulShutdown()` 時，先前尚未確定關完之 Chrome（`DELETE /chrome` 回 `CLOSE_FAILED`，或啟動逾時後才出現者）不再等候 | 再等同一次關閉，至多 35 秒，且不超過停止開始後 45 秒；仍未關完者照常結束，console 印一行 `[w-screenctl] context.close failed; chromium may leak` | 以外部程式管理服務者，停止之等候時間須長於 60 秒 |
+| 2 | 同一行程有多個實例時，停止期間才啟動完成之實例不會停止，行程即結束 | 接著停止該實例（各自至多 60 秒），全部停止後才結束行程；停止期間持續另有新實例啟動者，至多處理 20 輪，之後以離開碼 1 結束 | 不必改 |
+| 3 | `mode: "replace"` 時舊 Chrome 關閉失敗、新 Chrome 啟動逾時且仍在關閉者，`DELETE /chrome` 立即回 `CLOSE_FAILED` | 兩者都有結果後（至多 35 秒）才回 `CLOSE_FAILED` | 不必改 |
+| 4 | 調降 `auditLogKeep` 而刪不掉超出之舊檔，其後輪替成功但緊接之寫入失敗者，到下一次輪替才再試刪除 | 下一筆寫入成功後即再試 | 不必改 |
+
 ### Breaking changes（1.0.112 之後的版本起）
 
 | # | Before | Now | What to do |
@@ -434,7 +443,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 **位置、權限、大小**
 
 - 預設 `~/.w-screenctl/audit-<port>.jsonl`（與 token 檔同目錄；綁定位址不是預設的 `127.0.0.1` 時為 `audit-<位址>-<port>.jsonl`）；以 `auditLogFile`／`SCREENCTL_AUDIT_LOG_FILE`／`--audit-log-file` 改位置。檔案於首次寫入時才建立；POSIX 檔案 `0600`、新建目錄 `0700`；Windows 依資料夾 ACL（使用者家目錄預設僅本人與系統管理者可讀）。
-- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入後刪除；刪不掉者（例如被其他程式占用）不影響紀錄之寫入，console 警告 `[audit] cannot remove old audit logs …`（同一原因只警告一次），下次輪替時再試；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
+- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入後刪除；刪不掉者（例如被其他程式占用）不影響紀錄之寫入，console 警告 `[audit] cannot remove old audit logs …`（同一原因只警告一次），下次輪替後之第一筆成功寫入時再試；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
 - 同步寫入（一筆一行，並行請求不會交錯）。**一個紀錄檔請只給一個實例寫入**（預設檔名含 port 即為此）。
 
 **寫檔失敗不影響請求**：紀錄檔無法寫入（磁碟滿、路徑不可寫、輪替被拒…）時，控制動作與回應照常，console 只警告一次（`[audit] cannot write audit log …`），寫入恢復成功後才會再次警告；輪替失敗時為維持檔案大小有界，會丟棄新紀錄。寫入只成功一半（例如磁碟剛好滿）而留下殘行時，下一筆前會先換行，殘行不會黏到下一筆（下一筆仍可獨立解析）。
@@ -542,7 +551,8 @@ caller 可寫一個 generic retry helper：看 HTTP status、ok、code、retry�
 - 等候中請求端中斷連線者不再執行。執行中中斷者照常做完，結果記於[操作紀錄](#操作紀錄audit-log)。
 - 服務停止時，等候者立即得 503 `STOPPING`。其後送來之操作：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 期間得 503 `STOPPING`；伺服器停止接收連線之後（含直接呼叫 `server.stop()` 者）為連線被拒。以上均未執行。執行中者：以停止訊號或 `gracefulShutdown()` 停止者，關閉 Chrome 後至多再等 10 秒，逾時者連線中斷；直接呼叫 `server.stop()` 者依其 `timeout`。
 - 停止訊號（`SIGTERM`、`SIGINT`）只在伺服器執行期間監聽，收到後依序停止並結束行程。直接呼叫 `server.stop()` 者停止後即不再監聽，也不關閉 Chrome；要一併關閉者用 `gracefulShutdown()`（完成後結束行程）。
-- 同一行程有多個實例時，停止訊號與 `gracefulShutdown()` 都會停止全部執行中之實例，全部完成（或各自逾 60 秒）後才結束行程。
+- 同一行程有多個實例時，停止訊號與 `gracefulShutdown()` 都會停止全部執行中之實例（含停止期間才啟動完成者），全部完成（或各自逾 60 秒）後才結束行程。
+- 停止時若先前之 Chrome 尚未確定關完（見 [2.3 關閉 Chrome](#23-關閉-chrome)），再等同一次關閉至多 35 秒，且不超過停止開始後 45 秒；仍未關完者照常結束。
 - `GET /health`、`GET /chrome` 不需名額。名額屬於各個伺服器實例；同一台機器起多個實例時，系統級輸入仍可能互相插入。
 
 **時限**（自開始執行起算，不含等候；固定值）：
@@ -754,7 +764,7 @@ curl -H "$AUTH" $HOST/chrome
 { "state": "closed", "lastError": "context closed unexpectedly" }
 ```
 
-`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。主動關閉（`DELETE /chrome`、`mode: "replace"`）期間不會出現 `context closed unexpectedly`。`lastError` 保留到下一次成功開啟；`close_failed` 者於再次關閉而確定關完時亦清除（見 2.3）。其間啟動失敗者改記該次之原因。
+`lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。主動關閉（`DELETE /chrome`、`mode: "replace"`）期間不會出現 `context closed unexpectedly`。`lastError` 保留到下一次成功開啟，或 `DELETE /chrome` 回 `closed: true`（確定關完，含啟動逾時後才出現之 Chrome，見 2.3）為止；回 `closed: false` 者不清除。其間啟動失敗者改記該次之原因。
 
 caller 可從 state 判斷下一步：
 - `closed` → 打 `/chrome/open` 啟動

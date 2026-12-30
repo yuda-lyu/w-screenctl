@@ -299,7 +299,7 @@ function getOutcome(kind, status, gate, opResult) {
  *   任一步失敗即依相反次序全部改回原名，丟棄新紀錄（檔案維持有界）。連改回也失敗者，下一次寫入時先改回再繼續。
  *   `keep=0` 則超過上限即清掉重寫
  * - 首次寫入後刪除超過 keep 份之舊輪替檔（調降保留份數後會收斂）：先寫紀錄再刪，刪不掉者不影響紀錄，只警告一次（同一原因不重複），
- *   每次輪替後再試，全部刪完即不再檢查
+ *   每次輪替後再試（輪替後緊接之寫入失敗者，於下一筆寫入成功後再試），全部刪完即不再檢查
  * - 單筆即超過上限者仍完整寫入（不拆行、不丟棄）。調降 maxBytes 後，既有的較大舊檔不會被截斷，隨輪替自然汰換
  * - append 失敗（可能留下半行）後，下一筆前置換行，使該筆仍可獨立解析
  * - `redact`：目前的 token 等機密全文；寫入前會自序列化後的整行清除（含 JSON 跳脫形式），不論它經由哪個載體進到紀錄項
@@ -335,7 +335,7 @@ export function createAuditLogger(cfg, deps = {}) {
     let failing = false
     let dirty = false // 前一次 append 失敗（可能留下半行）
     let pruned = false // 超出保留份數之舊檔是否已全部刪除
-    let pruneTried = false
+    let pruneDue = true // 是否該清理：首次寫入，以及每次輪替成功之後；寫入成功後才清理，寫入失敗者留到下一筆
     let pruneWarned = '' // 刪不掉舊檔時最近一次之警告
     let modeChecked = false
 
@@ -403,7 +403,7 @@ export function createAuditLogger(cfg, deps = {}) {
                 errs.push(err)
             }
         }
-        pruneTried = true
+        pruneDue = false
         pruned = errs.length === 0
         if (pruned) return
         const msg = `[audit] cannot remove old audit logs of "${file}": ${errTextMasked(errs[0])} (records are still written; removal is retried at the next rotation)`
@@ -451,7 +451,6 @@ export function createAuditLogger(cfg, deps = {}) {
         if (dirty) line = '\n' + line
         const bytes = Buffer.byteLength(line, 'utf8')
         let appending = false
-        let rotated = false
         try {
             undo() // 前一次輪替失敗而尚未改回者；仍改不回則丟棄此筆，不另開新檔
             let size = 0
@@ -461,14 +460,14 @@ export function createAuditLogger(cfg, deps = {}) {
             catch {}
             if (size > 0 && size + bytes > maxBytes) {
                 rotate() // 失敗則丟棄此筆（檔案維持有界）
-                rotated = true
+                pruneDue = true
             }
             appending = true
             append(line)
             dirty = false
             failing = false
             tightenMode()
-            if (!pruned && (rotated || !pruneTried)) prune()
+            if (!pruned && pruneDue) prune()
         }
         catch (err) {
             if (appending) dirty = true

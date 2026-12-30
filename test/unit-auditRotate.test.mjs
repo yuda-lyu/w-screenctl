@@ -207,10 +207,15 @@ describe('unit-auditRotate', () => {
             const locked = new Map()
             const tried = []
             const warns = []
+            const failAppend = { on: false }
             const c = mk(name, keep, { existing: 4 })
             fs.writeFileSync(c.file, '')
             const fsApi = {
                 ...fs,
+                appendFileSync(...ps) {
+                    if (failAppend.on) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+                    return fs.appendFileSync(...ps)
+                },
                 rmSync(p, o) {
                     const m = /\.(\d+)$/.exec(p)
                     if (m && Number(m[1]) > keep && fs.existsSync(p)) tried.push(Number(m[1]))
@@ -224,7 +229,7 @@ describe('unit-auditRotate', () => {
             }
             const lg = createAuditLogger({ file: c.file, maxBytes: MAX, keep }, { fsApi, warn, platform: 'win32' })
             const names = () => fs.readdirSync(path.dirname(c.file)).sort().map((n) => n.replace('a.jsonl', ''))
-            return { file: c.file, locked, tried, warns, names, write: (n) => lg.write(row(n)), text: (s = '') => fs.readFileSync(c.file + s, 'utf8') }
+            return { file: c.file, locked, tried, warns, failAppend, names, write: (n) => lg.write(row(n)), text: (s = '') => fs.readFileSync(c.file + s, 'utf8') }
         }
 
         it('A04 首次寫入時刪不掉 → 該筆照常寫入，其餘超出者照常刪除，警告一次且指明檔案與原因', () => {
@@ -292,6 +297,26 @@ describe('unit-auditRotate', () => {
             fs.rmdirSync(c.file)
             c.write(2)
             assert.deepEqual([c.names(), c.text()], [['', '.1'], '\n' + text(2)])
+        })
+
+        it('A04 輪替成功而緊接之寫入失敗 → 下一筆寫入成功後即再試清理，不等下一次輪替；之後不再試', () => {
+            const c = mkPrune('prune-append')
+            c.locked.set(2, 'EPERM')
+            for (const n of [1, 2]) c.write(n)
+            c.tried.length = 0
+            c.failAppend.on = true
+            c.write(3)
+            assert.deepEqual([c.names(), c.text('.1'), c.tried], [['.1', '.2'], text(1, 2), []], '[前提] 已輪替，新紀錄寫不進去')
+            c.write(4)
+            assert.deepEqual(c.tried, [], '仍寫不進去，尚不清理')
+            c.failAppend.on = false
+            c.write(5)
+            assert.deepEqual([c.tried, c.text()], [[2], '\n' + text(5)])
+            c.write(6)
+            assert.deepEqual(c.tried, [2], '已試過，下一次輪替之前不再試')
+            c.locked.clear()
+            c.write(7)
+            assert.deepEqual([c.names(), c.text('.1')], [['', '.1'], '\n' + text(5, 6)], '輪替後再試而刪除')
         })
 
         it('A04 清理範圍為保留份數之後 100 個編號：第 100 個刪除，第 101 個不動', () => {

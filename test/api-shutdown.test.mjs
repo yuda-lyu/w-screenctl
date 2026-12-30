@@ -296,6 +296,40 @@ describe('api-shutdown：gracefulShutdown 之失敗紀錄', function() {
                 await H.captureConsole(() => two.srv.A.gracefulShutdown())
                 assert.deepEqual([[...two.events].sort(), exitCodes], [['A 完成', 'A 開始', 'B 完成', 'B 開始'], [0]])
             })
+
+            it('其中一個收尾期間，另一個才啟動完成 → 後者亦關閉 Chrome 並停止之後才結束行程', async () => {
+                const events = []
+                let openA = null
+                const held = new Promise((resolve) => {
+                    openA = resolve
+                })
+                const srvA = await H.start({
+                    port: P_SIGNAL,
+                    chromeManager: makeChrome(async () => {
+                        await held
+                        events.push('A')
+                    }),
+                })
+                let srvB = null
+                await H.captureConsole(async () => {
+                    const p = srvA.gracefulShutdown()
+                    try {
+                        srvB = await H.start({
+                            port: P_SIGNAL2,
+                            chromeManager: makeChrome(async () => {
+                                events.push('B')
+                            }),
+                        })
+                        assert.deepEqual([events, exitCodes], [[], []], '[前提] 前一個仍在關閉 Chrome')
+                    }
+                    finally {
+                        openA()
+                        await p
+                    }
+                })
+                assert.deepEqual([events, exitCodes], [['A', 'B'], [0]])
+                assert.deepEqual([srvA.info.started, srvB.info.started], [0, 0])
+            })
         })
 
         it('啟動失敗（埠已被占用）→ 不留監聽', async () => {
