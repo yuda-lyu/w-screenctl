@@ -426,6 +426,31 @@ describe('unit-security', function() {
             },
         })
 
+        // 檔名一段至多 255 字元：目標檔名本身可用者，暫存檔名不得因另加後綴而超出；暫存檔在同一夾，供改名就位
+        it('R09 目標檔名接近一段之上限（240 字元）仍可寫入；暫存檔與目標同夾、名稱逐次不同', () => {
+            const d = path.join(fdTmp, 'long')
+            const f = path.join(d, 't'.repeat(240))
+            const tmps = []
+            const spy = {
+                ...fs,
+                writeFileSync(p, data, opt) {
+                    tmps.push(String(p))
+                    return fs.writeFileSync(p, data, opt)
+                },
+            }
+            for (const [tok, replace] of [[TOK, false], [TOK2, true]]) {
+                persistToken(f, tok, { replace, fsApi: spy })
+                assert.equal(fs.readFileSync(f, 'utf8'), tok + '\n')
+            }
+            assert.deepEqual(fs.readdirSync(d), ['t'.repeat(240)])
+            assert.equal(tmps.length, 2)
+            assert.notEqual(tmps[0], tmps[1])
+            for (const p of tmps) {
+                assert.equal(path.dirname(p), d)
+                assert.match(path.basename(p), new RegExp(`^\\.t+\\.?${process.pid}\\..+\\.tmp$`))
+            }
+        })
+
         it('R09 取代模式：寫入失敗（磁碟滿）時舊 token 檔原封不動、不留半寫入之暫存檔', () => {
             const d = path.join(fdTmp, 'atomic-replace')
             const f = path.join(d, 'old.token')

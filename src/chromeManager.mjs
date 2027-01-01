@@ -1,7 +1,7 @@
 import { mkdirSync } from 'fs'
-import path from 'path'
 import wpw from 'w-playwright'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import pmKeyMutex from 'wsemi/src/pmKeyMutex.mjs'
@@ -105,6 +105,8 @@ class ChromeManager {
 
     async open(opts = {}) {
         this._assertNotShuttingDown()
+        // 相對路徑於呼叫當下定案（UDD-03）：排隊期間行程之工作目錄可能切換；無效者 fsGetAbsPath 原樣交回，仍於啟動前拒收
+        const userDataDir = fsGetAbsPath(opts.userDataDir)
         return this._enqueue(async () => {
             this._assertNotShuttingDown() // 排隊期間可能已開始關閉
             const mode = opts.mode
@@ -119,7 +121,7 @@ class ChromeManager {
 
             // 至此確定要啟動：先驗並建立 user data 夾，無效或建不出即拋固定訊息，不動使用中之 Chrome（replace 不得先關舊的才發現夾不能用）；
             // 上面之沿用路徑不使用此夾，故不檢查
-            const dir = this._prepUserDataDir(opts.userDataDir)
+            const dir = this._prepUserDataDir(userDataDir)
 
             if (this.isOpen() && mode === 'replace') {
                 await this._closeInternal()
@@ -177,13 +179,11 @@ class ChromeManager {
         return this._opMutex(LIFECYCLE_KEY, fn)
     }
 
-    // 驗證並建立 user data 夾，回傳交給 w-playwright 之絕對路徑
-    // 以絕對路徑交給 w-playwright（其介面要求非空之 userDataDir 為絕對路徑）：只解析相對路徑、絕對路徑原字串照交，
-    // 與 Playwright 用戶端原本之處理相同（絕對路徑不做字面正規化，含 `..` 與符號連結之語意不變），資料夾不變
-    _prepUserDataDir(userDataDir) {
-        const msg = chkPath(userDataDir, 'userDataDir', { nonBlank: true })
+    // 驗證並建立 user data 夾，回傳交給 w-playwright 之絕對路徑（已由 open() 於呼叫當下以 fsGetAbsPath 定案：
+    // 絕對路徑原字串照交，不做字面正規化，含 `..` 與符號連結之語意不變）
+    _prepUserDataDir(dir) {
+        const msg = chkPath(dir, 'userDataDir', { nonBlank: true })
         if (msg !== '') throw new Error(msg)
-        const dir = path.isAbsolute(userDataDir) ? userDataDir : path.resolve(userDataDir)
         try {
             mkdirSync(dir, { recursive: true })
         }

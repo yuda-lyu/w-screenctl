@@ -9,7 +9,7 @@
 | `rulebook_audit.md` | 操作紀錄之內容、輪替與權限,系統級操作之開關,啟動輸出 | AUD-01～AUD-09 |
 | `rulebook_timer.md` | 計時器相關之測試規則、負載試驗 | TM-01～TM-08 |
 | `rulebook_browser.md` | Chromium 系瀏覽器之啟動,會起瀏覽器之測試 | PW-01～PW-07 |
-| `rulebook_common.md` | 套件匯出形狀;以 wsemi 共用函式取代自寫者:埠、資料夾、設定值、停止訊號、Chrome 之關閉、錯誤訊息、鍵名、Linux 後端、逾時 | EXP-01、PRT-01、UDD-01、UDD-02、CFG-01～CFG-04、SIG-01、CHR-01、ERR-01、KEY-01、KEY-02、BKL-01～BKL-04、HLT-01、TMO-01、LCK-01 |
+| `rulebook_common.md` | 套件匯出形狀;以 wsemi 共用函式取代自寫者:埠、資料夾、設定值、停止訊號、Chrome 之關閉、錯誤訊息、鍵名、Linux 後端、逾時 | EXP-01、PRT-01、UDD-01、UDD-02、UDD-03、CFG-01～CFG-04、SIG-01、CHR-01、ERR-01、KEY-01、KEY-02、BKL-01～BKL-04、HLT-01、TMO-01、LCK-01 |
 
 ## 二、改動範圍 → 測試檔對照表
 
@@ -21,7 +21,7 @@
 | `src/routeFactory.mjs`、`src/schemas.mjs`、`src/util/*` | 對應 unit(`routeFactory`、`unit-failInfo`、`unit-genLane`、`unit-splitKeys`、`keyAlias`、`chromeRss`)+ `api-failures`、`api-lanes`、`api-security`(確認 400 VALIDATION 判斷仍成立);改 `errText`／`failInfo` 加 `api-shutdown`、`unit-audit`、`unit-security`;改 `exitAll` 加 `unit-exitAll`、`api-shutdown`、`api-lanes`;改 `keyAlias`／系統級鍵名之驗證加 `unit-audit`、`unit-bkWin`、`unit-bkLinux`、`api-bkLinux` |
 | `src/chromeManager.mjs`、`src/backend/*` | `chromeManager`、`unit-chromeClose`、`chromeRss`、`unit-bkWin`、`unit-chromeLaunch`、`api-chromeLaunch`(PW-04 真啟動 headless shell 一次)、`api-failures`、`api-lanes`;改 `src/backend/bkLinux.mjs` 加 `unit-bkLinux`、`api-bkLinux`(假 xdotool,見 `test/tools/fakeBin.mjs`);有頭/真 Chrome 流程另見 `momo.e2e.test.mjs`(預設略過) |
 | `WScreenctl.mjs` 之埠號解析、`security.mjs` 之 `resolvePort`／`parseIntInRange`、`g.mjs` 之說明 | `unit-port`、`api-port`、`unit-audit`(`resolveSecurity` 之 SC2 案)、`unit-security`、`api-security-g` |
-| user data 夾:`security.mjs` 之 `resolveUserData`、`schemas.mjs` 之 `sUserData`、`chromeManager.mjs` 之 `open()` 檢查與建夾 | `unit-userData`、`api-userData`、`unit-chromeLaunch`、`api-chromeLaunch`、`chromeManager` |
+| user data 夾:`security.mjs` 之 `resolveUserData`、`schemas.mjs` 之 `sUserData`、`chromeManager.mjs` 之 `open()` 檢查與建夾 | `unit-userData`、`unit-userDataCwd`、`api-userData`、`unit-chromeLaunch`、`api-chromeLaunch`、`chromeManager` |
 | `WScreenctl.mjs` 之 `/health`、evaluate 逾時、shutdown、名額之停止與重新開放 | `api-health`、`api-evaluate`、`api-shutdown`、`unit-exitAll`、`api-failures`、`api-lanes`、`bootRoutes` |
 | 新增／修改會啟動瀏覽器或對外連線之測試(含 `test/tools/launchGuard*.mjs`、`denyBrowser.mjs`) | 該測試檔 + `unit-denyBrowser` + PW-06 之實證指令;修前紅、逐條改回、變異檢查亦一律掛攔子行程之守門(PW-06 之 `launchGuard.mjs` 或同等者)才執行 |
 | 升級 `w-playwright`(或改動啟動選項、`toolg/gDistRollup.mjs` 之 external) | `unit-chromeLaunch`、`api-chromeLaunch`、`chromeManager`、`unit-failInfo`(另依 FAIL-01 重查所依賴之文字)+ PW-01 盤點指令;真 Chrome 之 `momo.e2e` 由主控於守門監看下另排 |

@@ -1,6 +1,6 @@
 # 現況(state)
 
-只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(各分冊見其索引);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2026-12-30.`package.json` 版本 1.0.114;相依 `@hapi/hapi` ^21.4.15、`joi` ^18.3.2、`w-mousekey` ^1.0.128、`w-playwright` ^1.0.21、`w-serv-gate` ^1.0.7、`wsemi` ^1.9.132;**不依賴 `playwright`**.標[晚於 <版號>]者為該版之後之改動.
+只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(各分冊見其索引);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2027-01-01.`package.json` 版本 1.0.115;相依 `@hapi/hapi` ^21.4.15、`joi` ^18.3.2、`w-mousekey` ^1.0.129、`w-playwright` ^1.0.23、`w-serv-gate` ^1.0.8、`wsemi` ^1.9.136;**不依賴 `playwright`**.標[晚於 <版號>]者為該版之後之改動.
 
 ## 功能狀態
 
@@ -28,7 +28,7 @@
 | README(安全預設、Upgrade Notes)、`SECURITY.md`、JSDoc | 完成 | — | — | `docs/`、`dist/` 由發布流程重建(未於本輪更新) |
 | 套件匯出形狀:入口只有預設匯出,`require('w-screenctl')`／純 Node `import` 直接得啟動函式(破壞性:移除具名匯出 `errResponse`) | 完成(2026-12-04,sc860) | EXP-01 | `unit-exports` | 全部自有套件之 `src`／`server`／`test` 無任何程式取用 `errResponse`／`.default`(6 套件僅宣告 devDependency);`momo.e2e` 未跑 |
 | 監聽埠(`resolvePort`):環境變數 `PORT` > 選項 `port` > 7000;**給了而無效即 `SCREENCTL_CONFIG` 拒啟**(不再靜默改用 7000);`g.mjs` 印訊息並離開碼 1 | 完成(2026-12-14,sc1034,SC1);破壞性:原靜默落在 7000 者現拒啟,README〈共用函式取代自寫〉已載 | PRT-01 | `unit-port`、`api-port` | 選 `chkValue` 之 `'port'`(1~65535)而非 `'listenPort'`(收 0):token 檔名與紀錄檔名含埠號,須啟動前確定;被有效環境變數蓋掉之無效選項不檢查(維持既有優先序) |
-| Chrome user data 夾:環境變數 `CHROME_USER_DATA` > 選項 `fdUserData` > `./user_data`;**選項給了而無效(非字串、空字串、純空白、含 NUL)即 `SCREENCTL_CONFIG` 拒啟**;`/chrome/open` 之 `userData` 無效回 400,`ChromeManager.open()` 於關閉既有 Chrome 之前再驗並建夾;建夾失敗回固定訊息 `cannot create user data folder`(不含路徑) | 完成(晚於 1.0.105);破壞性,README〈Breaking changes(1.0.105 之後的版本起)〉已載 | UDD-01、UDD-02 | `unit-userData`、`api-userData`、`unit-chromeLaunch`、`api-chromeLaunch` | `mode:'replace'` 關閉舊 Chrome 失敗時會留下已建之空資料夾 |
+| Chrome user data 夾:環境變數 `CHROME_USER_DATA` > 選項 `fdUserData` > `./user_data`;**選項給了而無效(非字串、空字串、純空白、含 NUL)即 `SCREENCTL_CONFIG` 拒啟**;`/chrome/open` 之 `userData` 無效回 400,`ChromeManager.open()` 於關閉既有 Chrome 之前再驗並建夾;建夾失敗回固定訊息 `cannot create user data folder`(不含路徑);相對路徑以啟動當時之工作目錄為準[晚於 1.0.115;破壞性] | 完成(晚於 1.0.105);破壞性,README〈Breaking changes(1.0.105 之後的版本起)〉已載 | UDD-01、UDD-02、UDD-03 | `unit-userData`、`unit-userDataCwd`、`api-userData`、`unit-chromeLaunch`、`api-chromeLaunch` | `mode:'replace'` 關閉舊 Chrome 失敗時會留下已建之空資料夾 |
 | 整數設定(`auditLogMaxBytes`、`auditLogKeep`)改 `chkValue`;字串設定改 `trim`;設定／啟動錯誤改 `genErr` | 完成(SC2、SC3、SC6) | CFG-01、CFG-02、CFG-03 | `unit-audit`(`resolveSecurity` 之 SC2 案)、`unit-security` | `chkValue` 較舊自寫寬鬆(收 `'1e4'`、`'+5'`、`'5.0'`),已載 README |
 | 錯誤訊息取值(`errText`＝wsemi `getErrorMessage`＋`'unknown error'`);輸出到主控台、紀錄或啟動錯誤之外部錯誤另遮蔽憑證(`errTextMasked`,經 wsemi `maskDiagErr`)[後者晚於 1.0.111] | 完成;字串型 reject 記原文、`null`／`undefined`／空訊息回 `unknown error`、取值永不拋錯;檔案路徑不遮 | ERR-01 | `unit-failInfo`、`routeFactory`、`unit-audit`、`unit-security`、`api-security`、`api-shutdown` | 刻意不套:Joi 驗證失敗(訊息只含欄位名與規則)、evaluate 腳本自己之錯誤(README 載明為原文) |
 | 設定物件 `opt` 給了而非一般物件即 `SCREENCTL_CONFIG` 拒啟 | 完成[晚於 1.0.111;破壞性] | CFG-04 | `unit-security`、`api-security` | — |
@@ -40,6 +40,14 @@
 | 計時器相關測試(事件同步;2026-10-30 tm-screenctl) | 完成:`api-audit`(32 個 sleep／輪詢站點→0)、`api-security-g`(`waitUp` 競爭子行程 exit、稽核落檔改 `fs.watch`、否定窗改後續請求界定)、`chromeManager`(queue 閘門、`_withDeadline` 補清計時器斷言)、`momo.e2e`(`sleep(5000)`→`readyState` 與截圖非空白之條件式重試);負載試驗工具 `test/tools/loadTrial.mjs`、`loadPreload.mjs`(整份複製自 wsemi 1.9.33 `test/tools/`,與 wsemi 版位元組全等,環境變數 `WSEMI_LT_*`,不退出失敗鍵 `(mocha did not exit)`,`--run-max` 預設 900 秒;已以本套件用法實跑);測試輔助 `respTap.mjs`、`fileWait.mjs` | TM-01~TM-08 | `api-audit`、`api-security-g`、`chromeManager`、`momo.e2e` | 沒有新增 `opt.onTrace`(稽核寫入器同步且無計時器,src 零改動);已知限制:計時器遲發之重複寫入僅由「收尾」總量守恆案抓,稽核寫入器若改非同步須先加 src 觀察回調;`momo.e2e` 有頭＋外網(預設略過),不納入負載試驗 |
 
 ## 最近一次驗證
+
+2027-01-01(相對之 `fdUserData`／`CHROME_USER_DATA` 於呼叫當時轉為絕對路徑;晚於 1.0.115;`dist/`、`docs/` 未重建):
+
+- 測試端之拒絕啟動改用 `w-playwright` 1.0.23 之 `denyBrowserForTest`(PW-07).
+- 全套 `npm test`(平行)**885 passing / 8 pending / 0 failing**,pending 名單未變.
+- 修前紅:3 檔對改前 `src/` 14 項失敗;絕對路徑 3 案改前即綠(對照).
+- 變異(改動行全部,31 項):30 被殺;其餘 1 項等價(未給選項時之預設 `null` 改 `undefined`).
+- 未驗:同下一段.
 
 2026-12-30(fb1927,第四批外審發現之修正:停止時之殘留關閉、清理之補試、陸續登記之實例、replace 之兩個關閉、`lastError` 之文件;晚於 1.0.114;`dist/`、`docs/` 未重建):
 

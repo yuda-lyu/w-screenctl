@@ -1,6 +1,6 @@
 // api：Chrome user data 資料夾之兩個入口（SC-n2；sgud/rule/rulebook.md〈UDD-01〉〈UDD-02〉）
 //
-// ①啟動：選項 fdUserData 給了而無效即以 SCREENCTL_CONFIG 拒絕啟動，且未佔用埠；有效值與環境變數原字串交給 ChromeManager。
+// ①啟動：選項 fdUserData 給了而無效即以 SCREENCTL_CONFIG 拒絕啟動，且未佔用埠；有效值與環境變數轉為絕對路徑後交給 ChromeManager（UDD-03）。
 // ②POST /chrome/open 之 userData：無效回 400 VALIDATION、訊息固定、回應不含工作目錄路徑，且不呼叫 ChromeManager。
 // Chrome 以 opt.chromeManager 替身注入（只記錄 open 之引數），本檔不啟動瀏覽器、不建立 user data 資料夾。
 //
@@ -83,14 +83,16 @@ describe('api-userData：Chrome user data 資料夾', function() {
             })
         }
 
-        // spec：有效值照原字串交給 ChromeManager；優先序 環境變數 > 選項 > ./user_data
+        // spec：優先序 環境變數 > 選項 > ./user_data；相對路徑以啟動當時之工作目錄轉為絕對（UDD-03，尾端分隔字元保留），絕對路徑照原字串交給 ChromeManager
+        const ABS = `${fdTmp.replaceAll('\\', '/')}/x/../ud/`
         const GOOD = [
-            ['皆未給 → ./user_data', undefined, undefined, './user_data'],
-            ['選項 null → ./user_data', undefined, null, './user_data'],
-            ['選項有效 → 選項（含尾端分隔字元，原字串）', undefined, 'test/_tmp/api-userData/../ud/', 'test/_tmp/api-userData/../ud/'],
-            ['環境變數優先於選項', './env-ud', './opt-ud', './env-ud'],
-            ['環境變數已給時不檢查無效之選項', './env-ud', 123, './env-ud'],
-            ['環境變數純空白視為未給 → 選項', '   ', './opt-ud', './opt-ud'],
+            ['皆未給 → ./user_data', undefined, undefined, path.resolve('user_data')],
+            ['選項 null → ./user_data', undefined, null, path.resolve('user_data')],
+            ['選項為相對路徑 → 選項（含尾端分隔字元）', undefined, 'test/_tmp/api-userData/../ud/', path.resolve('test/_tmp/ud') + path.sep],
+            ['選項為絕對路徑 → 原字串', undefined, ABS, ABS],
+            ['環境變數優先於選項', './env-ud', './opt-ud', path.resolve('env-ud')],
+            ['環境變數已給時不檢查無效之選項', './env-ud', 123, path.resolve('env-ud')],
+            ['環境變數純空白視為未給 → 選項', '   ', './opt-ud', path.resolve('opt-ud')],
         ]
         for (const [name, env, opt, want] of GOOD) {
             it(`[SC-n2] ${name}`, async function() {
@@ -127,13 +129,14 @@ describe('api-userData：Chrome user data 資料夾', function() {
             })
         }
 
-        it('[SC-n2] userData 有效 → 原字串覆寫 server 之 fdUserData；未給 → 用 fdUserData', async function() {
+        it('[SC-n2] userData 有效 → 覆寫 server 之 fdUserData（相對者轉為絕對，絕對者原字串）；未給 → 用 fdUserData', async function() {
+            const abs = `${fdTmp.replaceAll('\\', '/')}/y/../req`
             await H.start({ fdUserData: './server-ud' })
-            for (const body of [{ userData: './req-ud/' }, { userData: ' req ud' }, {}]) {
+            for (const body of [{ userData: './req-ud/' }, { userData: ' req ud' }, { userData: abs }, {}]) {
                 const r = await open(body)
                 assert.deepEqual(r.json, { ok: true, state: 'open' })
             }
-            assert.deepEqual(dirs, ['./req-ud/', ' req ud', './server-ud'])
+            assert.deepEqual(dirs, [path.resolve('req-ud') + path.sep, path.resolve(' req ud'), abs, path.resolve('server-ud')])
         })
     })
 })

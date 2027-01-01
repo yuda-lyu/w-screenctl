@@ -5,6 +5,7 @@ import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import cache from 'wsemi/src/cache.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import { errTextMasked } from './util/errText.mjs'
 import { normalizeKey } from './util/keyAlias.mjs'
@@ -57,7 +58,7 @@ const PAGE_SCROLL_STEP = 100
  *
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件。未給（undefined／null）為全部用預設；給了而非一般物件（陣列、字串、類別實例等）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）
  * @param {Integer} [opt.port=7000] 服務監聽 port（1~65535 之整數，不含 0；數字或十進位數字字串），優先序：env PORT > opt.port > 7000。未給（undefined／null／空白字串）才使用下一個來源；給了而無效即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error，不再改用 7000）
- * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data。選項未給（undefined／null）才使用預設；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）。環境變數為空字串或純空白視為未給；環境變數已給時不檢查選項
+ * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data；相對路徑以啟動服務當時之工作目錄為準。選項未給（undefined／null）才使用預設；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）。環境變數為空字串或純空白視為未給；環境變數已給時不檢查選項
  * @param {String} [opt.host='127.0.0.1'] 監聽位址，優先序：opt.host > env SCREENCTL_HOST > 127.0.0.1。非迴路位址（如 0.0.0.0）且未提供 token 時拒絕啟動
  * @param {String} [opt.token] Bearer token（16~256 個可印字元、不含空白），優先序：opt.token > env SCREENCTL_TOKEN > token 檔 > 自動產生（僅迴路位址）。無法以任何值停用驗證
  * @param {String} [opt.tokenFile] token 檔路徑，優先序：opt.tokenFile > env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 `<家目錄>/.w-screenctl/token-<port>`（host 非預設時為 `token-<host>-<port>`；每次啟動重新產生並以暫存檔原子取代）。選項未給（undefined／null）才往下一個來源找；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）；已由 opt.token 或 SCREENCTL_TOKEN 給 token 時不使用也不檢查。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL
@@ -91,7 +92,9 @@ async function WScreenctl(opt = {}) {
     const backend = get(opt, 'backend', null) || (process.platform === 'win32' ? bkWin : bkLinux)
 
     // Chrome user data 資料夾：env CHROME_USER_DATA > opt.fdUserData > ./user_data；選項給了而無效即以 SCREENCTL_CONFIG 拒絕啟動（寫入目標，不靜默改用預設）
-    const fdUserData = resolveUserData(get(opt, 'fdUserData', null), process.env.CHROME_USER_DATA)
+    // 相對路徑於啟動當下定案（UDD-03）：開啟 Chrome 時才使用，其間行程之工作目錄可能已切換；/chrome/open 之 userData 為相對路徑者亦以啟動當時之工作目錄 cwdStart 為準
+    const cwdStart = fsGetAbsPath('.')
+    const fdUserData = fsGetAbsPath(resolveUserData(get(opt, 'fdUserData', null), process.env.CHROME_USER_DATA))
 
     // 安全設定須在綁 port 之前解析：設定有誤或不安全（例：綁非迴路位址卻無 token）即拒絕啟動
     const sec = resolveSecurity(opt, process.env, { port })
@@ -197,7 +200,7 @@ async function WScreenctl(opt = {}) {
                 mode: p.mode,
                 window: p.window,
                 viewport: p.viewport,
-                userDataDir: p.userData || fdUserData,
+                userDataDir: p.userData ? fsGetAbsPath(p.userData, { cwd: cwdStart }) : fdUserData,
                 opt: p.opt || {}, // opt 含 headless（預設 true）/ disableGpu / disableSandbox / deviceScaleFactor，透傳給 launch
             })
             return { ok: true, ...r }

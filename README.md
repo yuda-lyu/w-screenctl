@@ -87,6 +87,14 @@ await server.stop({ timeout: 5000 })
 
 1.0.108 之後的版本起：請求本體之後還有不合語法之內容者，回 400 而服務照常（由 `w-serv-gate` 1.0.2 提供）。使用端不必改。
 
+### Breaking changes（1.0.115 之後的版本起）
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | `fdUserData`（含環境變數 `CHROME_USER_DATA` 與預設 `./user_data`）為相對路徑者，以開啟 Chrome 當時之工作目錄為準；服務啟動後程式切換工作目錄，Chrome 之資料夾即建在他處，看不到先前之登入狀態 | 以啟動服務當時之工作目錄為準 | 啟動後不切換工作目錄者不必改；刻意以切換工作目錄改變資料夾者，改給絕對路徑 |
+| 2 | `POST /chrome/open` 之 `userData` 為相對路徑者，以收到請求當時之工作目錄為準 | 以啟動服務當時之工作目錄為準 | 同上 |
+| 3 | token 檔之檔名接近檔案系統之長度上限（一段 255 字元）者，寫入失敗而無法啟動 | 可寫入 | 不必改 |
+
 ### Breaking changes（1.0.114 之後的版本起）
 
 | # | Before | Now | What to do |
@@ -333,7 +341,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | 設定 | 選項 | 環境變數 | 預設 | 優先序 |
 |---|---|---|---|---|
 | Port | `port` | `PORT` | `7000` | 環境變數 > 選項（既有行為）。**給了但不是 1–65535 之整數即拒絕啟動**（`SCREENCTL_CONFIG`，見〈共用函式取代自寫〉）；未給（未設、`null`、空字串或全空白）才用預設 |
-| Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次開啟 Chrome 時自動建立） | 環境變數 > 選項（既有行為）。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已給時不檢查選項 |
+| Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次開啟 Chrome 時自動建立） | 環境變數 > 選項（既有行為）。相對路徑以啟動服務當時之工作目錄為準。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已給時不檢查選項 |
 | 監聽位址 | `host` | `SCREENCTL_HOST` | `127.0.0.1` | 選項 > 環境變數 |
 | Bearer token | `token` | `SCREENCTL_TOKEN` | 自動產生（僅迴路位址） | 選項 > 環境變數 > token 檔 > 自動產生 |
 | token 檔 | `tokenFile` | `SCREENCTL_TOKEN_FILE` | `~/.w-screenctl/token-<port>` | 選項 > 環境變數。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已由 `token` 或 `SCREENCTL_TOKEN` 給 token 時不使用也不檢查 |
@@ -443,7 +451,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 **位置、權限、大小**
 
 - 預設 `~/.w-screenctl/audit-<port>.jsonl`（與 token 檔同目錄；綁定位址不是預設的 `127.0.0.1` 時為 `audit-<位址>-<port>.jsonl`）；以 `auditLogFile`／`SCREENCTL_AUDIT_LOG_FILE`／`--audit-log-file` 改位置。檔案於首次寫入時才建立；POSIX 檔案 `0600`、新建目錄 `0700`；Windows 依資料夾 ACL（使用者家目錄預設僅本人與系統管理者可讀）。
-- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入後刪除；刪不掉者（例如被其他程式占用）不影響紀錄之寫入，console 警告 `[audit] cannot remove old audit logs …`（同一原因只警告一次），下次輪替後之第一筆成功寫入時再試；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
+- 單檔上限預設 5 MiB（`auditLogMaxBytes`），超過即輪替：`audit-7000.jsonl` → `audit-7000.jsonl.1` → … → `audit-7000.jsonl.5`，最舊者刪除；預設保留 5 份（`auditLogKeep`，0 表示不留舊檔）。總量上限約 `(keep + 1) × maxBytes`（預設約 30 MiB）。一行不會被拆到兩個檔；單筆即超過上限者仍完整寫入。每次寫入前都重新取得實際檔案大小（重啟、外部截斷、部分寫入失敗都不會讓上限失準）。輪替要嘛全部完成，要嘛各檔之內容與名稱全部回到輪替之前（例如某一份備份被其他程式占用時），下一筆寫入再試（其間另有程式建立或刪除其中之檔者，該檔不覆寫，原內容留在暫時名稱下，至下次輪替時清除）；最舊一份於其餘各檔都改名成功之後才刪除，反覆失敗不會減少備份。輪替期間另有 `.rotating`、`.dropping` 兩個暫時名稱，完成後即不存在。調降 `auditLogKeep` 後，超出的舊輪替檔於首次寫入後刪除；刪不掉者（例如被其他程式占用）不影響紀錄之寫入，console 警告 `[audit] cannot remove old audit logs …`（同一原因只警告一次），下次輪替後之第一筆成功寫入時再試；調降 `auditLogMaxBytes` 後，既有較大的舊檔不會被截斷（避免毀損稽核資料），隨輪替自然汰換。POSIX 下既有的紀錄檔與各輪替檔若權限寬於 `0600`，首次寫入後會收緊為 `0600`（既有目錄的權限不改）。
 - 同步寫入（一筆一行，並行請求不會交錯）。**一個紀錄檔請只給一個實例寫入**（預設檔名含 port 即為此）。
 
 **寫檔失敗不影響請求**：紀錄檔無法寫入（磁碟滿、路徑不可寫、輪替被拒…）時，控制動作與回應照常，console 只警告一次（`[audit] cannot write audit log …`），寫入恢復成功後才會再次警告；輪替失敗時為維持檔案大小有界，會丟棄新紀錄。寫入只成功一半（例如磁碟剛好滿）而留下殘行時，下一筆前會先換行，殘行不會黏到下一筆（下一筆仍可獨立解析）。
@@ -670,7 +678,7 @@ Body：
 | `mode` | 否 | 無＝已開時回 `reused: true`（idempotent）；`"replace"`＝關掉重開；`"reuse"`＝同 idempotent，明示意圖 |
 | `window` | 否 | OS 視窗外框：`{x, y, width, height}`，位置與大小可分開給（x/y 成對、width/height 成對）；**位置與大小都未給**才套 `--start-maximized`。見下方[四個正交旋鈕](#四個正交旋鈕window--viewport--devicescalefactor-各自可選) |
 | `viewport` | 否 | 頁面邏輯尺寸 `{width, height}`（CSS 像素）；未給＝WYSIWYG，跟著實際視窗內容區。兩欄位給就都要給 |
-| `userData` | 否 | 完整 user data 路徑（覆寫 server 預設）；未給則用 server 的 `fdUserData`。非字串、空字串、純空白或含 NUL 字元回 400 `VALIDATION`；資料夾無法建立時回 `error: "cannot create user data folder"` |
+| `userData` | 否 | 完整 user data 路徑（覆寫 server 預設）；未給則用 server 的 `fdUserData`。相對路徑以啟動服務當時之工作目錄為準。非字串、空字串、純空白或含 NUL 字元回 400 `VALIDATION`；資料夾無法建立時回 `error: "cannot create user data folder"` |
 | `opt.headless` | 否 | 預設 `true`（無實體視窗）；要用系統級滑鼠鍵盤 / 系統截圖操作這個 chrome，或要肉眼看畫面時給 `false` |
 | `opt.disableGpu` | 否 | 預設 `false`（使用顯卡加速）；`true` 加 `--disable-gpu` |
 | `opt.disableSandbox` | 否 | 預設 `false`（保留砂盒，較安全）；`true` 加 `--no-sandbox` |
