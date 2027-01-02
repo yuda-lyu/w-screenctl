@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>util/macCommands.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#buildPluginEntry">buildPluginEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#checkProof">checkProof</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultPluginTokenFile">defaultPluginTokenFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeKey">describeKey</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#genFail">genFail</a></li><li><a href="global.html#genInputState">genInputState</a></li><li><a href="global.html#genNonce">genNonce</a></li><li><a href="global.html#genProof">genProof</a></li><li><a href="global.html#hasKey">hasKey</a></li><li><a href="global.html#isArgs">isArgs</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#isToken">isToken</a></li><li><a href="global.html#isUrlOk">isUrlOk</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#releaseAll">releaseAll</a></li><li><a href="global.html#resolveDriver">resolveDriver</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#toServerOrigin">toServerOrigin</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">util/macCommands.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>// macOS 之編輯快捷鍵：組合鍵 → 瀏覽器之編輯指令。macOS 之瀏覽器不由按鍵事件自行執行這些編輯，須於送出按鍵時一併給指令
+//
+// 內容取自 playwright-core 之同名表，去掉其不送出者（insert 開頭）；升級 w-playwright 時須重查（帳本 PLG-07）。
+// 鍵為 `Shift+Control+Alt+Meta+&lt;code>`，只列按住者；兩個指令以空白分隔
+const COMMANDS = {
+    'Backspace': 'deleteBackward',
+    'Escape': 'cancelOperation',
+    'ArrowUp': 'moveUp',
+    'ArrowDown': 'moveDown',
+    'ArrowLeft': 'moveLeft',
+    'ArrowRight': 'moveRight',
+    'F5': 'complete',
+    'Delete': 'deleteForward',
+    'Home': 'scrollToBeginningOfDocument',
+    'End': 'scrollToEndOfDocument',
+    'PageUp': 'scrollPageUp',
+    'PageDown': 'scrollPageDown',
+    'Shift+Backspace': 'deleteBackward',
+    'Shift+Escape': 'cancelOperation',
+    'Shift+ArrowUp': 'moveUpAndModifySelection',
+    'Shift+ArrowDown': 'moveDownAndModifySelection',
+    'Shift+ArrowLeft': 'moveLeftAndModifySelection',
+    'Shift+ArrowRight': 'moveRightAndModifySelection',
+    'Shift+F5': 'complete',
+    'Shift+Delete': 'deleteForward',
+    'Shift+Home': 'moveToBeginningOfDocumentAndModifySelection',
+    'Shift+End': 'moveToEndOfDocumentAndModifySelection',
+    'Shift+PageUp': 'pageUpAndModifySelection',
+    'Shift+PageDown': 'pageDownAndModifySelection',
+    'Shift+Numpad5': 'delete',
+    'Control+Tab': 'selectNextKeyView',
+    'Control+KeyA': 'moveToBeginningOfParagraph',
+    'Control+KeyB': 'moveBackward',
+    'Control+KeyD': 'deleteForward',
+    'Control+KeyE': 'moveToEndOfParagraph',
+    'Control+KeyF': 'moveForward',
+    'Control+KeyH': 'deleteBackward',
+    'Control+KeyK': 'deleteToEndOfParagraph',
+    'Control+KeyL': 'centerSelectionInVisibleArea',
+    'Control+KeyN': 'moveDown',
+    'Control+KeyO': 'moveBackward',
+    'Control+KeyP': 'moveUp',
+    'Control+KeyT': 'transpose',
+    'Control+KeyV': 'pageDown',
+    'Control+KeyY': 'yank',
+    'Control+Backspace': 'deleteBackwardByDecomposingPreviousCharacter',
+    'Control+ArrowUp': 'scrollPageUp',
+    'Control+ArrowDown': 'scrollPageDown',
+    'Control+ArrowLeft': 'moveToLeftEndOfLine',
+    'Control+ArrowRight': 'moveToRightEndOfLine',
+    'Shift+Control+Tab': 'selectPreviousKeyView',
+    'Shift+Control+KeyA': 'moveToBeginningOfParagraphAndModifySelection',
+    'Shift+Control+KeyB': 'moveBackwardAndModifySelection',
+    'Shift+Control+KeyE': 'moveToEndOfParagraphAndModifySelection',
+    'Shift+Control+KeyF': 'moveForwardAndModifySelection',
+    'Shift+Control+KeyN': 'moveDownAndModifySelection',
+    'Shift+Control+KeyP': 'moveUpAndModifySelection',
+    'Shift+Control+KeyV': 'pageDownAndModifySelection',
+    'Shift+Control+Backspace': 'deleteBackwardByDecomposingPreviousCharacter',
+    'Shift+Control+ArrowUp': 'scrollPageUp',
+    'Shift+Control+ArrowDown': 'scrollPageDown',
+    'Shift+Control+ArrowLeft': 'moveToLeftEndOfLineAndModifySelection',
+    'Shift+Control+ArrowRight': 'moveToRightEndOfLineAndModifySelection',
+    'Alt+Backspace': 'deleteWordBackward',
+    'Alt+Escape': 'complete',
+    'Alt+ArrowUp': 'moveBackward moveToBeginningOfParagraph',
+    'Alt+ArrowDown': 'moveForward moveToEndOfParagraph',
+    'Alt+ArrowLeft': 'moveWordLeft',
+    'Alt+ArrowRight': 'moveWordRight',
+    'Alt+Delete': 'deleteWordForward',
+    'Alt+PageUp': 'pageUp',
+    'Alt+PageDown': 'pageDown',
+    'Shift+Alt+Backspace': 'deleteWordBackward',
+    'Shift+Alt+Escape': 'complete',
+    'Shift+Alt+ArrowUp': 'moveParagraphBackwardAndModifySelection',
+    'Shift+Alt+ArrowDown': 'moveParagraphForwardAndModifySelection',
+    'Shift+Alt+ArrowLeft': 'moveWordLeftAndModifySelection',
+    'Shift+Alt+ArrowRight': 'moveWordRightAndModifySelection',
+    'Shift+Alt+Delete': 'deleteWordForward',
+    'Shift+Alt+PageUp': 'pageUp',
+    'Shift+Alt+PageDown': 'pageDown',
+    'Control+Alt+KeyB': 'moveWordBackward',
+    'Control+Alt+KeyF': 'moveWordForward',
+    'Control+Alt+Backspace': 'deleteWordBackward',
+    'Shift+Control+Alt+KeyB': 'moveWordBackwardAndModifySelection',
+    'Shift+Control+Alt+KeyF': 'moveWordForwardAndModifySelection',
+    'Shift+Control+Alt+Backspace': 'deleteWordBackward',
+    'Meta+NumpadSubtract': 'cancel',
+    'Meta+Backspace': 'deleteToBeginningOfLine',
+    'Meta+ArrowUp': 'moveToBeginningOfDocument',
+    'Meta+ArrowDown': 'moveToEndOfDocument',
+    'Meta+ArrowLeft': 'moveToLeftEndOfLine',
+    'Meta+ArrowRight': 'moveToRightEndOfLine',
+    'Shift+Meta+NumpadSubtract': 'cancel',
+    'Shift+Meta+Backspace': 'deleteToBeginningOfLine',
+    'Shift+Meta+ArrowUp': 'moveToBeginningOfDocumentAndModifySelection',
+    'Shift+Meta+ArrowDown': 'moveToEndOfDocumentAndModifySelection',
+    'Shift+Meta+ArrowLeft': 'moveToLeftEndOfLineAndModifySelection',
+    'Shift+Meta+ArrowRight': 'moveToRightEndOfLineAndModifySelection',
+    'Meta+KeyA': 'selectAll',
+    'Meta+KeyC': 'copy',
+    'Meta+KeyX': 'cut',
+    'Meta+KeyV': 'paste',
+    'Meta+KeyZ': 'undo',
+    'Shift+Meta+KeyZ': 'redo',
+}
+
+const ORDER = ['Shift', 'Control', 'Alt', 'Meta']
+
+/**
+ * 一個按鍵所附之編輯指令
+ *
+ * @param {String} code 鍵之 code
+ * @param {Set&lt;String>} mods 按住之修飾鍵名稱
+ * @returns {Array&lt;String>} 沒有者為空陣列
+ */
+export default function macCommands(code, mods) {
+    const name = [...ORDER.filter((m) => mods.has(m)), code].join('+')
+    return Object.hasOwn(COMMANDS, name) ? COMMANDS[name].split(' ') : []
+}
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Jan 03 2027 01:55:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

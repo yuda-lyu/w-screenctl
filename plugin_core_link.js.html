@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>plugin/core/link.js - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#buildPluginEntry">buildPluginEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#checkProof">checkProof</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultPluginTokenFile">defaultPluginTokenFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeKey">describeKey</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#genFail">genFail</a></li><li><a href="global.html#genInputState">genInputState</a></li><li><a href="global.html#genNonce">genNonce</a></li><li><a href="global.html#genProof">genProof</a></li><li><a href="global.html#hasKey">hasKey</a></li><li><a href="global.html#isArgs">isArgs</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#isToken">isToken</a></li><li><a href="global.html#isUrlOk">isUrlOk</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#releaseAll">releaseAll</a></li><li><a href="global.html#resolveDriver">resolveDriver</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#toServerOrigin">toServerOrigin</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">plugin/core/link.js</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import { PROTOCOL, PATH, LIMITS, CLOSE, readMessage } from './protocol.js'
+import { genNonce, genProof, checkProof } from './pairing.js'
+
+
+/**
+ * 帶代碼之失敗；代碼見彈出頁之說明文字（`error_&lt;代碼>`）或 protocol.js 之 FAILS
+ *
+ * @param {String} code 代碼
+ * @param {String} [text] 附帶之文字
+ * @returns {Error}
+ */
+export function genFail(code, text) {
+    return Object.assign(new Error(code), { code, text })
+}
+
+// 關閉代碼 → 失敗代碼；其餘（含連不上、非本協定之對象所為之關閉）為 connect
+const CODE_OF_CLOSE = {
+    [CLOSE.PROTOCOL]: 'protocol',
+    [CLOSE.PAIRING]: 'proof',
+}
+
+const toUrl = (server) => server.replace(/^http/, 'ws') + PATH
+
+/**
+ * 連到伺服器並完成配對；伺服器證明持有同一配對碼之前，只送出協定版本與亂數，不送任何其他內容
+ *
+ * @param {Object} opt
+ * @param {String} opt.server 伺服器位址，如 `http://127.0.0.1:7000`
+ * @param {String} opt.token 配對碼
+ * @param {Object} opt.info 外掛之說明，見 protocol.js 之 INFO；配對完成才送出
+ * @param {Function} opt.onMessage `(msg) => {}` 配對完成後收到之訊息，已檢查
+ * @param {Function} opt.onClose `() => {}` 配對完成後連線結束
+ * @param {Function} [opt.WebSocket] 測試用
+ * @param {Object} [opt.limits=LIMITS] 測試用
+ * @returns {Promise&lt;{send: Function, close: Function}>} 失敗者以 code 為 `connect`（連不上）、`protocol`（協定版本不符）、`proof`（對方之證明不符）、`peer`（對方不是本服務）之錯誤拒絕
+ */
+export default function connectServer({ server, token, info, onMessage, onClose, WebSocket = globalThis.WebSocket, limits = LIMITS }) {
+    return new Promise((resolve, reject) => {
+        const ws = new WebSocket(toUrl(server))
+        const nonce = genNonce()
+        let step = 'welcome' // 正在等哪一則；完成後為 on，結束後為 off
+        let timer = null
+
+        const send = (msg) => {
+            if (ws.readyState === 1) ws.send(JSON.stringify(msg))
+        }
+
+        // 只生效一次：配對完成前為失敗，完成後為連線結束
+        const end = (code, closeCode) => {
+            if (step === 'off') return
+            const isOn = step === 'on'
+            step = 'off'
+            clearTimeout(timer)
+            try {
+                ws.close(closeCode)
+            }
+            catch {}
+            if (isOn) onClose()
+            else reject(genFail(code))
+        }
+
+        const expect = (ms, code) => {
+            clearTimeout(timer)
+            timer = setTimeout(() => end(code, CLOSE.TIMEOUT), ms)
+        }
+
+        const onWelcome = async (msg) => {
+            if (msg.protocol !== PROTOCOL) return end('protocol', CLOSE.PROTOCOL)
+            step = 'busy' // 驗算期間收到之訊息一律不合
+            if (!await checkProof(token, 'server', nonce, msg.nonce, msg.mac)) return end('proof', CLOSE.PAIRING)
+            const mac = await genProof(token, 'plugin', nonce, msg.nonce)
+            if (step !== 'busy') return
+            step = 'ready'
+            send({ type: 'prove', mac, info })
+        }
+
+        const onReady = () => {
+            step = 'on'
+            expect(limits.msSilent)
+            resolve({ send, close: (code) => end('', code) })
+        }
+
+        ws.onopen = () => send({ type: 'hello', protocol: PROTOCOL, nonce })
+        ws.onclose = (ev) => end(CODE_OF_CLOSE[ev.code] || 'connect')
+        ws.onerror = () => {} // 其後必有 onclose
+        ws.onmessage = (ev) => {
+            const msg = readMessage(ev.data, 'server')
+            if (step === 'on' &amp;&amp; msg) {
+                expect(limits.msSilent)
+                onMessage(msg)
+            }
+            else if (msg &amp;&amp; msg.type === step) {
+                if (step === 'welcome') onWelcome(msg).catch(() => end('peer', CLOSE.BAD_MESSAGE))
+                else onReady()
+            }
+            else {
+                end('peer', CLOSE.BAD_MESSAGE)
+            }
+        }
+        expect(limits.msPair, 'connect')
+    })
+}
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Jan 03 2027 01:55:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
