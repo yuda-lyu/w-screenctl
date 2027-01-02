@@ -81,6 +81,7 @@ describe('api-health：GET /health 記憶體快取', function() {
     })
 
     afterEach(async () => {
+        mock.restoreAll()
         mock.timers.reset()
         await H.stopAll()
     })
@@ -141,6 +142,9 @@ describe('api-health：GET /health 記憶體快取', function() {
         const st = { calls: 0, value: MEM, mode: 'value' }
         await startWith(P1, st)
         mock.timers.enable({ apis: ['Date'], now: Date.now() })
+        const d0 = Date.now()
+        const p0 = performance.now()
+        mock.method(performance, 'now', () => p0 + Date.now() - d0) // 快取以單調時鐘計時者（wsemi 晚於 1.9.136），兩個時鐘同步前進
         assert.deepEqual((await health(P1)).json.memory, MEM_TEXT)
         assert.equal(st.calls, 1)
         mock.timers.tick(29000)

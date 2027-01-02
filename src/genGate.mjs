@@ -3,7 +3,7 @@ import { ENV_NAMES } from './security.mjs'
 import failCode from './util/failCode.mjs'
 
 
-// 功能關閉者之 error：告知開啟之方法
+// 功能關閉者之 error：告知開啟之方法。只用於關卡所拒者；外掛驅動由使用者於外掛關閉者，代碼相同而文字由操作自己給
 const TEXT_OF_CODE = {
     EVALUATE_DISABLED: `forbidden: /chrome/evaluate is disabled; enable it with option "enableEvaluate", env ${ENV_NAMES.enableEvaluate}=1 or "node g.mjs --evaluate"`,
     SYSTEM_DISABLED: `forbidden: system-level mouse/keyboard/screenshot endpoints are disabled; enable them with option "enableSystem", env ${ENV_NAMES.enableSystem}=1 (or start without "node g.mjs --no-system")`,
@@ -15,7 +15,7 @@ function toReply({ kind, msg, can, data }) {
     const { scriptError, retry = kind === 'unavailable' ? 'after_1s' : 'never' } = data
     return {
         ok: false,
-        error: typeof scriptError === 'string' ? scriptError : TEXT_OF_CODE[code] || msg,
+        error: typeof scriptError === 'string' ? scriptError : (kind === 'forbidden' && TEXT_OF_CODE[code]) || msg,
         code,
         retry,
     }

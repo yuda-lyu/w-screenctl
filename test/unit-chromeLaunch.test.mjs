@@ -260,7 +260,7 @@ describe('unit-chromeLaunch：ChromeManager 之啟動經 w-playwright', function
         assert.equal(err.message, 'browser launch failed')
         assert.equal(m.lastError, 'browser launch failed')
         assert.equal(m.isOpen(), false)
-        assert.deepEqual(m.snapshot(), { state: 'closed', lastError: 'browser launch failed' })
+        assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed', lastError: 'browser launch failed' })
         assert.deepEqual(failInfo(err), { code: 'UNKNOWN', status: 500, retry: 'never', error: 'browser launch failed' })
         // 失敗後佇列不卡：下一次 open 照常經 w-playwright
         fake.restore()

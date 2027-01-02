@@ -112,10 +112,10 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             const p = m.close()
             await tick()
             assert.deepEqual([ctxs[0].closes, ctxs[0].isClosed()], [1, true], '[前提] close 事件已發出而 close() 未完成')
-            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
             g.open()
             assert.deepEqual(await p, { closed: true })
-            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
         })
 
         it('replace：關閉舊的期間無 lastError；換上之 Chrome 之後自行結束 → 照常記錄', async () => {
@@ -126,12 +126,12 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             const p = open(m, { mode: 'replace' })
             await tick()
             assert.equal(ctxs[0].isClosed(), true, '[前提] 舊的已發出 close')
-            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
             g.open()
             assert.equal((await p).reused, false)
             assert.equal(m.snapshot().state, 'open')
             ctxs[1].die()
-            assert.deepEqual(m.snapshot(), { state: 'closed', lastError: UNEXPECTED })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed', lastError: UNEXPECTED })
         })
 
         it('主動關閉失敗之後再開啟者自行結束 → 照常記錄（關閉中之標記已清除）', async () => {
@@ -139,7 +139,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             await open(m)
             onClose = () => Promise.reject(new Error('close boom'))
             await assert.rejects(m.close(), FAILED)
-            assert.deepEqual(m.snapshot(), { state: 'closed', lastError: 'close_failed: the operation failed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed', lastError: 'close_failed: the operation failed' })
             onClose = null
             await open(m)
             assert.equal(m.lastError, null, '開啟成功即清除')
@@ -155,7 +155,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             ctxs[0].die()
             for (let i = 0; i < 2; i++) {
                 assert.deepEqual(await m.close(), NOT_OPEN)
-                assert.deepEqual(m.snapshot(), { state: 'closed', lastError: UNEXPECTED })
+                assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed', lastError: UNEXPECTED })
                 assert.deepEqual([m.context, m.createdAt], [null, null])
             }
             assert.equal(ctxs[0].closes, 0, '已結束者不再呼叫 close()')
@@ -174,7 +174,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             onLaunch = () => Promise.reject(new Error('launch boom'))
             await assert.rejects(open(m), { message: 'browser launch failed' })
             assert.deepEqual([m.context, m.createdAt], [null, null])
-            assert.deepEqual(m.snapshot(), { state: 'closed', lastError: 'browser launch failed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed', lastError: 'browser launch failed' })
         })
 
         it('停止 → 不再呼叫 close()，清掉殘留而保留原因', async () => {
@@ -201,7 +201,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             g.open()
             assert.deepEqual(await p, { shutdown: true })
             assert.equal(ctxs[0].closes, 1)
-            assert.deepEqual([m.context, m.snapshot()], [null, { state: 'closed' }])
+            assert.deepEqual([m.context, m.snapshot()], [null, { driver: 'playwright', state: 'closed' }])
         })
     })
 
@@ -265,7 +265,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             g.open()
             await flush()
             assert.deepEqual(r.v, { closed: true })
-            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
             assert.deepEqual(await m.close(), NOT_OPEN, '已關閉後為本來就沒開')
         })
 
@@ -287,7 +287,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             g.open()
             await flush()
             assert.deepEqual(r3.v, { closed: true })
-            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
             assert.equal(ctxs[0].closes, 1)
             assert.deepEqual(await m.close(), NOT_OPEN)
         })
@@ -385,7 +385,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
             g.open()
             await flush()
             assert.deepEqual(await m.close(), { closed: true })
-            assert.deepEqual(m.snapshot(), { state: 'closed' })
+            assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
         })
 
         it('啟動逾時後才出現之 Chrome 隨即關閉：未關完者之後之關閉回失敗，關完後才成功', async () => {
@@ -495,7 +495,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
                 g.open()
                 await flush()
                 assert.deepEqual(r.v, DONE)
-                assert.deepEqual([ctxs[0].closes, m.context, m.snapshot()], [1, null, { state: 'closed' }])
+                assert.deepEqual([ctxs[0].closes, m.context, m.snapshot()], [1, null, { driver: 'playwright', state: 'closed' }])
             })
 
             it('啟動逾時後才出現之 Chrome 仍在關閉者亦同', async () => {
@@ -577,7 +577,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
                 await flush()
                 gate.open()
                 await flush()
-                assert.deepEqual([r.v, m.snapshot(), lines], [DONE, { state: 'closed' }, []])
+                assert.deepEqual([r.v, m.snapshot(), lines], [DONE, { driver: 'playwright', state: 'closed' }, []])
             })
 
             it('佔用已逾上限，於最後一次確認前才關完 → 視為已關完', async () => {
@@ -592,7 +592,7 @@ describe('unit-chromeClose：Chrome 之關閉與停止', () => {
                 assert.equal(r.v, null, '[前提] 尚有最後一次確認')
                 g.open()
                 await flush()
-                assert.deepEqual([r.v, m.snapshot()], [DONE, { state: 'closed' }])
+                assert.deepEqual([r.v, m.snapshot()], [DONE, { driver: 'playwright', state: 'closed' }])
             })
         })
     })

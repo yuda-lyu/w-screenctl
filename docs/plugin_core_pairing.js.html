@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>plugin/core/pairing.js - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#buildPluginEntry">buildPluginEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#checkProof">checkProof</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultPluginTokenFile">defaultPluginTokenFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeKey">describeKey</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#genFail">genFail</a></li><li><a href="global.html#genInputState">genInputState</a></li><li><a href="global.html#genNonce">genNonce</a></li><li><a href="global.html#genProof">genProof</a></li><li><a href="global.html#hasKey">hasKey</a></li><li><a href="global.html#isArgs">isArgs</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#isToken">isToken</a></li><li><a href="global.html#isUrlOk">isUrlOk</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#releaseAll">releaseAll</a></li><li><a href="global.html#resolveDriver">resolveDriver</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#toServerOrigin">toServerOrigin</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">plugin/core/pairing.js</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>// 配對碼之驗算：伺服器與外掛各自證明持有同一配對碼，配對碼本身不傳送。全部驗算只在本檔（帳本 PLG-03）
+//
+// 證明為 HMAC-SHA256：以配對碼為鑰，內容為「角色之固定字樣＋外掛之亂數＋伺服器之亂數」。
+// 兩端之字樣不同，一端之證明不能拿來當另一端之證明；兩個亂數每次連線重新產生，舊證明不能重用。
+// 比對由 crypto.subtle.verify 進行，所需時間不隨相符之長度改變。
+
+const ALG = { name: 'HMAC', hash: 'SHA-256' }
+const encode = (s) => new TextEncoder().encode(s)
+const toHex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('')
+const fromHex = (s) => Uint8Array.from(s.match(/../g) || [], (h) => parseInt(h, 16))
+
+const genKey = (token, usage) => crypto.subtle.importKey('raw', encode(token), ALG, false, [usage])
+const genData = (role, noncePlugin, nonceServer) => encode(`${role}:${noncePlugin}:${nonceServer}`)
+
+/**
+ * 產生一個亂數
+ *
+ * @returns {String} 64 個小寫十六進位字元
+ */
+export function genNonce() {
+    return toHex(crypto.getRandomValues(new Uint8Array(32)))
+}
+
+/**
+ * 產生證明
+ *
+ * @param {String} token 配對碼
+ * @param {String} role 自己是哪一端：`'server'` 或 `'plugin'`
+ * @param {String} noncePlugin 外掛之亂數
+ * @param {String} nonceServer 伺服器之亂數
+ * @returns {Promise&lt;String>} 64 個小寫十六進位字元
+ */
+export async function genProof(token, role, noncePlugin, nonceServer) {
+    const key = await genKey(token, 'sign')
+    return toHex(new Uint8Array(await crypto.subtle.sign(ALG, key, genData(role, noncePlugin, nonceServer))))
+}
+
+/**
+ * 檢查對方之證明
+ *
+ * @param {String} token 配對碼
+ * @param {String} role 對方是哪一端
+ * @param {String} noncePlugin 外掛之亂數
+ * @param {String} nonceServer 伺服器之亂數
+ * @param {String} proof 對方所給之證明
+ * @returns {Promise&lt;Boolean>}
+ */
+export async function checkProof(token, role, noncePlugin, nonceServer, proof) {
+    const key = await genKey(token, 'verify')
+    return crypto.subtle.verify(ALG, key, fromHex(proof), genData(role, noncePlugin, nonceServer))
+}
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Jan 03 2027 01:55:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>plugin/core/fitImage.js - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#buildPluginEntry">buildPluginEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#checkProof">checkProof</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultPluginTokenFile">defaultPluginTokenFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeKey">describeKey</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#genFail">genFail</a></li><li><a href="global.html#genInputState">genInputState</a></li><li><a href="global.html#genNonce">genNonce</a></li><li><a href="global.html#genProof">genProof</a></li><li><a href="global.html#hasKey">hasKey</a></li><li><a href="global.html#isArgs">isArgs</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#isToken">isToken</a></li><li><a href="global.html#isUrlOk">isUrlOk</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#releaseAll">releaseAll</a></li><li><a href="global.html#resolveDriver">resolveDriver</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#toServerOrigin">toServerOrigin</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">plugin/core/fitImage.js</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>/**
+ * 把 PNG 縮放為指定之寬高，使圖之一個像素等於頁面座標之一個單位；寬高已相符（差 1 以內）者原樣交回
+ *
+ * 瀏覽器所截之圖以螢幕之實際像素為準，螢幕縮放或頁面縮放不是 100% 時與頁面座標不同；看圖取座標再點擊者須兩者一致
+ *
+ * @param {String} data PNG 之 base64
+ * @param {Integer} width 頁面之 innerWidth
+ * @param {Integer} height 頁面之 innerHeight
+ * @returns {Promise&lt;String>} PNG 之 base64
+ */
+export default async function fitImage(data, width, height) {
+    // PNG 之寬高在固定位置：第 16～23 位元組，各 4 位元組
+    const head = Uint8Array.from(atob(data.slice(0, 32)), (c) => c.charCodeAt(0))
+    const view = new DataView(head.buffer)
+    if (Math.abs(view.getUint32(16) - width) &lt;= 1 &amp;&amp; Math.abs(view.getUint32(20) - height) &lt;= 1) return data
+
+    const png = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([png], { type: 'image/png' }))
+    const canvas = new OffscreenCanvas(width, height)
+    const ctx = canvas.getContext('2d')
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(bitmap, 0, 0, width, height)
+    bitmap.close()
+    const u8 = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    let s = ''
+    for (let i = 0; i &lt; u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768)) // 一次全部展開會超過引數個數之上限
+    return btoa(s)
+}
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Jan 03 2027 01:55:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

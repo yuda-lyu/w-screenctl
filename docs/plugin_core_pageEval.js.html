@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>plugin/core/pageEval.js - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#buildPluginEntry">buildPluginEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#checkProof">checkProof</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultPluginTokenFile">defaultPluginTokenFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeKey">describeKey</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#genFail">genFail</a></li><li><a href="global.html#genInputState">genInputState</a></li><li><a href="global.html#genNonce">genNonce</a></li><li><a href="global.html#genProof">genProof</a></li><li><a href="global.html#hasKey">hasKey</a></li><li><a href="global.html#isArgs">isArgs</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#isToken">isToken</a></li><li><a href="global.html#isUrlOk">isUrlOk</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#releaseAll">releaseAll</a></li><li><a href="global.html#resolveDriver">resolveDriver</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#toServerOrigin">toServerOrigin</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">plugin/core/pageEval.js</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>/**
+ * 於頁面內執行腳本，並把結果轉為可傳送之格式。本函數以原始碼文字送進頁面執行，不得引用函數以外之任何東西
+ *
+ * 執行語意與轉換規則同 playwright-core 之 `page.evaluate('&lt;字串>')`：於頁面全域以間接 eval 執行，結果為函數時不呼叫，為 Promise 時等待。
+ * 由伺服器之 src/util/parseEvalValue.mjs 還原；兩檔須一起改（帳本 PLG-08）
+ *
+ * 格式：字串、布林、一般數字照原樣；其餘為帶標記之物件或陣列——
+ * `{ v }` undefined、null、NaN、±Infinity、-0；`{ bi }` BigInt；`{ d }` Date；`{ u }` URL；`{ r: { p, f } }` 正規式；`{ e: { n, m, s } }` Error；
+ * `{ ta: { b, k } }` 型別陣列；`{ ab: { b } }` ArrayBuffer；`['a', …]` 陣列；`['o', 鍵, 值, …]` 物件；`{ ref }` 已出現過之物件
+ *
+ * @param {String} script 腳本
+ * @returns {*} 可傳送之值，或其 Promise
+ */
+export default function pageEval(script) {
+    const TYPED = {
+        i8: 'Int8Array',
+        ui8: 'Uint8Array',
+        ui8c: 'Uint8ClampedArray',
+        i16: 'Int16Array',
+        ui16: 'Uint16Array',
+        i32: 'Int32Array',
+        ui32: 'Uint32Array',
+        f32: 'Float32Array',
+        f64: 'Float64Array',
+        bi64: 'BigInt64Array',
+        bui64: 'BigUint64Array',
+    }
+    const tagOf = (v) => Object.prototype.toString.call(v)
+    const isA = (v, name) => typeof globalThis[name] === 'function' &amp;&amp; v instanceof globalThis[name]
+    const toBase64 = (u8) => {
+        let s = ''
+        for (let i = 0; i &lt; u8.length; i += 1) s += String.fromCharCode(u8[i])
+        return btoa(s)
+    }
+
+    const seen = new Map()
+    let lastId = 0
+
+    const plain = (v) => {
+        if (v === undefined || typeof v === 'symbol') return { v: 'undefined' }
+        if (v === null) return { v: 'null' }
+        if (typeof v === 'number') {
+            if (Number.isNaN(v)) return { v: 'NaN' }
+            if (v === Infinity) return { v: 'Infinity' }
+            if (v === -Infinity) return { v: '-Infinity' }
+            return Object.is(v, -0) ? { v: '-0' } : v
+        }
+        if (typeof v === 'bigint') return { bi: v.toString() }
+        return v // 字串、布林
+    }
+
+    const binary = (v) => {
+        for (const [k, name] of Object.entries(TYPED)) {
+            if (isA(v, name) || tagOf(v) === `[object ${name}]`) return { ta: { b: toBase64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)), k } }
+        }
+        if (isA(v, 'ArrayBuffer') || tagOf(v) === '[object ArrayBuffer]') return { ab: { b: toBase64(new Uint8Array(v)) } }
+        return null
+    }
+
+    const special = (v) => {
+        if (isA(v, 'Window')) return 'ref: &lt;Window>'
+        if (isA(v, 'Document')) return 'ref: &lt;Document>'
+        if (isA(v, 'Node')) return 'ref: &lt;Node>'
+        if (isA(v, 'Error') || (Object.getPrototypeOf(v) || {}).name === 'Error') {
+            const head = `${v.name}: ${v.message}`
+            return { e: { n: v.name, m: v.message, s: v.stack &amp;&amp; v.stack.startsWith(head) ? v.stack : `${head}\n${v.stack}` } }
+        }
+        if (isA(v, 'Date') || tagOf(v) === '[object Date]') return { d: v.toJSON() }
+        if (isA(v, 'URL') || tagOf(v) === '[object URL]') return { u: v.toJSON() }
+        if (isA(v, 'RegExp') || tagOf(v) === '[object RegExp]') return { r: { p: v.source, f: v.flags } }
+        return binary(v)
+    }
+
+    const toValue = (v) => {
+        if (typeof v === 'function') return { v: 'undefined' }
+        if (typeof v !== 'object' || v === null) return plain(v)
+        const s = special(v)
+        if (s !== null) return s
+        if (seen.has(v)) return { ref: seen.get(v) }
+        lastId += 1
+        seen.set(v, lastId)
+        if (Array.isArray(v)) {
+            const a = ['a']
+            for (let i = 0; i &lt; v.length; i += 1) a.push(toValue(v[i])) // 含空位
+            return a
+        }
+        const o = ['o']
+        for (const k of Object.keys(v)) {
+            let item
+            try {
+                item = v[k]
+            }
+            catch {
+                continue
+            }
+            if (k === 'toJSON' &amp;&amp; typeof item === 'function') {
+                lastId += 1
+                o.push(k, ['o'])
+            }
+            else {
+                o.push(k, toValue(item))
+            }
+        }
+        if (o.length > 1) return o
+        // 沒有自有欄位而有 toJSON 者（如 DOMRect）取其結果
+        let json
+        try {
+            if (typeof v.toJSON !== 'function') return o
+            json = v.toJSON()
+        }
+        catch {
+            return o
+        }
+        seen.delete(v)
+        lastId -= 1
+        return toValue(json)
+    }
+
+    const safe = (v) => {
+        if (v === undefined) return undefined
+        try {
+            return toValue(v)
+        }
+        catch {
+            return undefined
+        }
+    }
+
+    const text = script.trim()
+    const result = globalThis.eval(/^(async)?\s*function(\s|\()/.test(text) ? `(${text})` : text) // eslint-disable-line no-eval
+    if (result &amp;&amp; typeof result === 'object' &amp;&amp; typeof result.then === 'function') return (async () => safe(await result))()
+    return safe(result)
+}
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Jan 03 2027 01:55:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

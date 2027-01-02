@@ -82,6 +82,7 @@ class ChromeManager {
                     state: 'open',
                     url: this.context.pages()[0]?.url() || '',
                     createdAt: this.createdAt,
+                    driver: 'playwright',
                 }
             }
             catch {
@@ -90,6 +91,7 @@ class ChromeManager {
         }
         const r = { state: 'closed' }
         if (this.lastError) r.lastError = this.lastError
+        r.driver = 'playwright'
         return r
     }
 

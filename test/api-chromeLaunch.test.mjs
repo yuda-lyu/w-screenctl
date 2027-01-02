@@ -177,7 +177,7 @@ describe('api-chromeLaunch：/chrome/open 經 w-playwright 啟動', function() {
             assert.equal(r.status, c.status)
             assert.deepEqual(r.json, c.want)
             const g = await api('GET', '/chrome')
-            assert.deepEqual(g.json, { state: 'closed', lastError: c.want.error })
+            assert.deepEqual(g.json, { driver: 'playwright', state: 'closed', lastError: c.want.error })
         })
     }
 

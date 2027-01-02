@@ -32,7 +32,12 @@ export const ENV_NAMES = {
     auditLogFile: 'SCREENCTL_AUDIT_LOG_FILE',
     auditLogMaxBytes: 'SCREENCTL_AUDIT_LOG_MAX_BYTES',
     auditLogKeep: 'SCREENCTL_AUDIT_LOG_KEEP',
+    driver: 'SCREENCTL_DRIVER',
+    pluginToken: 'SCREENCTL_PLUGIN_TOKEN',
+    pluginTokenFile: 'SCREENCTL_PLUGIN_TOKEN_FILE',
 }
+
+const DRIVERS = ['playwright', 'plugin']
 
 const AUDIT_MAX_BYTES_RANGE = [1024, 1073741824] // 1 KiB ~ 1 GiB
 const AUDIT_KEEP_RANGE = [0, 100]
@@ -195,6 +200,22 @@ export function resolveUserData(optUserData, envUserData) {
 
 
 /**
+ * 解析 Chrome 之驅動：選項 driver > 環境變數 SCREENCTL_DRIVER > `'playwright'`；給了而非 `'playwright'`、`'plugin'` 者拒絕啟動
+ *
+ * @param {*} optDriver 選項 driver
+ * @param {String} [envDriver] 環境變數 SCREENCTL_DRIVER
+ * @returns {String} `'playwright'`（伺服器自己啟動 Chrome）或 `'plugin'`（由使用者之瀏覽器外掛執行）
+ */
+export function resolveDriver(optDriver, envDriver) {
+    const isOpt = !isUnset(optDriver)
+    const v = isOpt ? optDriver : envDriver
+    if (isUnset(v)) return DRIVERS[0]
+    const r = trim(v)
+    if (!DRIVERS.includes(r)) throw configError(`refusing to start: invalid ${isOpt ? 'driver' : ENV_NAMES.driver}: must be "playwright" or "plugin"`)
+    return r
+}
+
+/**
  * 判斷監聽位址是否為迴路位址（僅本機可連入）
  *
  * 保守判定：認不得之寫法一律視為非迴路（須 token 才能啟動）
@@ -224,6 +245,18 @@ export function isLoopbackHost(host) {
  */
 export function defaultTokenFile(port, host = DEFAULT_HOST, homedir = os.homedir) {
     return path.join(homedir(), '.w-screenctl', `token-${hostTag(host)}${port}`)
+}
+
+/**
+ * 預設之外掛配對碼檔位置：與 token 檔同目錄，`<使用者家目錄>/.w-screenctl/plugin-token-<port>`（非預設位址為 `plugin-token-<位址>-<port>`）
+ *
+ * @param {Integer} port 服務 port
+ * @param {String} [host='127.0.0.1'] 監聽位址
+ * @param {Function} [homedir=os.homedir] 取得家目錄之函式
+ * @returns {String}
+ */
+export function defaultPluginTokenFile(port, host = DEFAULT_HOST, homedir = os.homedir) {
+    return path.join(homedir(), '.w-screenctl', `plugin-token-${hostTag(host)}${port}`)
 }
 
 // 預設位址不加標記；其他位址加「位址-」（非英數與 .- 者換成 _），讓同 port 不同位址之實例不共用同一檔
@@ -300,6 +333,56 @@ export function persistToken(file, token, { replace = true, fsApi = fs } = {}) {
     }
 }
 
+// 讀權杖檔：去除 BOM 與前後空白；讀不到、空檔皆拒絕啟動。what 為訊息中之名稱
+function readTokenFile(file, what) {
+    let v
+    try {
+        v = fs.readFileSync(file, 'utf8')
+    }
+    catch (err) {
+        throw configError(`refusing to start: cannot read ${what} file "${file}": ${errTextMasked(err)}`)
+    }
+    if (v.charCodeAt(0) === 0xFEFF) v = v.slice(1) // 去除 UTF-8 BOM（PowerShell 的 > 與 Out-File 會寫入）
+    v = v.trim()
+    if (!v) throw configError(`refusing to start: ${what} file "${file}" is empty`)
+    return v
+}
+
+const genToken = () => crypto.randomBytes(32).toString('base64url')
+
+function checkToken(v, what, source) {
+    if (TOKEN_RE.test(v)) return
+    throw configError(`refusing to start: ${what} (${source}) must be 16-256 printable ASCII characters without whitespace (${what} files must be saved as UTF-8 or ASCII)`)
+}
+
+// 外掛之配對碼：選項 > 環境變數 > 檔案（已存在即沿用，預設位置亦同，伺服器重新啟動後使用者不必重新配對）> （僅迴路）自動產生
+function resolvePluginToken(o, e, { port, host, loopback, token }) {
+    let value = trim(o.pluginToken)
+    let source = 'option pluginToken'
+    let file = null
+    let persist = false
+    if (!value) {
+        value = trim(e[ENV_NAMES.pluginToken])
+        source = `env ${ENV_NAMES.pluginToken}`
+    }
+    if (!value) {
+        const fileRaw = trim(pickPath(o.pluginTokenFile, 'pluginTokenFile')) || trim(e[ENV_NAMES.pluginTokenFile])
+        file = fileRaw ? path.resolve(fileRaw) : defaultPluginTokenFile(port, host)
+        persist = !fs.existsSync(file)
+        if (persist && !loopback) {
+            throw configError(
+                `refusing to start: a plugin token must be provided on a non-loopback address (option "pluginToken", env ${ENV_NAMES.pluginToken}, ` +
+                `or an existing file via option "pluginTokenFile" / env ${ENV_NAMES.pluginTokenFile})`,
+            )
+        }
+        value = persist ? genToken() : readTokenFile(file, 'plugin token')
+        source = persist ? 'generated' : `file ${file}`
+    }
+    checkToken(value, 'plugin token', source)
+    if (value === token) throw configError('refusing to start: pluginToken must not be the same as token')
+    return { token: value, file, persist }
+}
+
 
 /**
  * 解析並驗證安全設定；設定有誤或不安全時丟出 code='SCREENCTL_CONFIG' 之 Error（拒絕啟動）
@@ -311,7 +394,8 @@ export function persistToken(file, token, { replace = true, fsApi = fs } = {}) {
  * @param {Object} [env=process.env] 環境變數
  * @param {Object} [ctx={}] 內部用
  * @param {Integer} [ctx.port] 服務 port（決定預設 token 檔名）
- * @returns {Object} 設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostCheck, hostSet
+ * @param {String} [ctx.driver] resolveDriver 之結果；`'plugin'` 以外者不讀 pluginToken、pluginTokenFile
+ * @returns {Object} 設定：host, loopback, token, tokenSource, tokenFile, persist, persistReplace, evaluate, enableSystem, audit({enabled,file,maxBytes,keep}), allowedOrigins, allowedHosts, hostCheck, hostSet；外掛驅動者另有 plugin({token,file,persist})
  */
 export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
     checkOpt(opt)
@@ -345,17 +429,9 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
         const fileRaw = trim(pickPath(o.tokenFile, 'tokenFile')) || trim(e[ENV_NAMES.tokenFile])
         const fileGiven = fileRaw ? path.resolve(fileRaw) : '' // 一律轉絕對路徑，啟動輸出才指得到實際檔案
         if (fileGiven && fs.existsSync(fileGiven)) {
-            try {
-                token = fs.readFileSync(fileGiven, 'utf8')
-                if (token.charCodeAt(0) === 0xFEFF) token = token.slice(1) // 去除 UTF-8 BOM（PowerShell 的 > 與 Out-File 會寫入）
-                token = token.trim()
-            }
-            catch (err) {
-                throw configError(`refusing to start: cannot read token file "${fileGiven}": ${errTextMasked(err)}`)
-            }
+            token = readTokenFile(fileGiven, 'token')
             tokenSource = `file ${fileGiven}`
             tokenFile = fileGiven
-            if (!token) throw configError(`refusing to start: token file "${fileGiven}" is empty`)
         }
         else if (!loopback) {
             throw configError(
@@ -365,16 +441,15 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
             )
         }
         else {
-            token = crypto.randomBytes(32).toString('base64url')
+            token = genToken()
             tokenFile = fileGiven || defaultTokenFile(ctx.port, host)
             tokenSource = 'generated'
             persist = true
             persistReplace = !fileGiven
         }
     }
-    if (!TOKEN_RE.test(token)) {
-        throw configError(`refusing to start: token (${tokenSource}) must be 16-256 printable ASCII characters without whitespace (token files must be saved as UTF-8 or ASCII)`)
-    }
+    checkToken(token, 'token', tokenSource)
+    const plugin = ctx.driver === 'plugin' ? resolvePluginToken(o, e, { port: ctx.port, host, loopback, token }) : null
 
     // 高權限端點：evaluate（任意 JS）預設關閉；系統級（滑鼠鍵盤與桌面截圖）預設開啟、可關閉（供只需操控 Chrome 之情境）
     const evaluate = pickSwitch(o.enableEvaluate, e[ENV_NAMES.enableEvaluate], 'enableEvaluate', ENV_NAMES.enableEvaluate, false)
@@ -417,6 +492,7 @@ export function resolveSecurity(opt = {}, env = process.env, ctx = {}) {
         allowedHosts,
         hostCheck: hostSet.size > 0,
         hostSet,
+        ...(plugin ? { plugin } : {}),
     }
 }
 
@@ -439,6 +515,10 @@ export function describeSecurity(cfg) {
     }
     else if (cfg.tokenFile) {
         info.push(`[security] token read from file: ${cfg.tokenFile}`)
+    }
+    if (cfg.plugin) {
+        info.push('[security] chrome driver=plugin: /chrome/* works in the browser tab the user allows through the w-screenctl extension')
+        if (cfg.plugin.file) info.push(`[security] plugin token file: ${cfg.plugin.file} (enter its contents in the extension as the pairing code; it is not printed)`)
     }
     if (!cfg.loopback) {
         warn.push(

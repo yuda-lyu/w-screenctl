@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#TIMEOUT_LAUNCH">TIMEOUT_LAUNCH</a></li><li><a href="global.html#TIMEOUT_MS">TIMEOUT_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_BASE_MS">TYPE_TIMEOUT_BASE_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_MAX_MS">TYPE_TIMEOUT_MAX_MS</a></li><li><a href="global.html#TYPE_TIMEOUT_PER_CHAR_MS">TYPE_TIMEOUT_PER_CHAR_MS</a></li><li><a href="global.html#WScreenctl">WScreenctl</a></li><li><a href="global.html#buildAuditEntry">buildAuditEntry</a></li><li><a href="global.html#buildPluginEntry">buildPluginEntry</a></li><li><a href="global.html#checkOpt">checkOpt</a></li><li><a href="global.html#checkProof">checkProof</a></li><li><a href="global.html#createAuditLogger">createAuditLogger</a></li><li><a href="global.html#createBkLinux">createBkLinux</a></li><li><a href="global.html#defaultAuditFile">defaultAuditFile</a></li><li><a href="global.html#defaultPluginTokenFile">defaultPluginTokenFile</a></li><li><a href="global.html#defaultTokenFile">defaultTokenFile</a></li><li><a href="global.html#describeKey">describeKey</a></li><li><a href="global.html#describeSecurity">describeSecurity</a></li><li><a href="global.html#genFail">genFail</a></li><li><a href="global.html#genInputState">genInputState</a></li><li><a href="global.html#genNonce">genNonce</a></li><li><a href="global.html#genProof">genProof</a></li><li><a href="global.html#hasKey">hasKey</a></li><li><a href="global.html#isArgs">isArgs</a></li><li><a href="global.html#isLoopbackHost">isLoopbackHost</a></li><li><a href="global.html#isScriptError">isScriptError</a></li><li><a href="global.html#isToken">isToken</a></li><li><a href="global.html#isUrlOk">isUrlOk</a></li><li><a href="global.html#listenExit">listenExit</a></li><li><a href="global.html#persistToken">persistToken</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#redactKeys">redactKeys</a></li><li><a href="global.html#releaseAll">releaseAll</a></li><li><a href="global.html#resolveDriver">resolveDriver</a></li><li><a href="global.html#resolvePort">resolvePort</a></li><li><a href="global.html#resolveSecurity">resolveSecurity</a></li><li><a href="global.html#resolveUserData">resolveUserData</a></li><li><a href="global.html#stripUrl">stripUrl</a></li><li><a href="global.html#summarizeParams">summarizeParams</a></li><li><a href="global.html#toServerOrigin">toServerOrigin</a></li><li><a href="global.html#typeTimeoutMs">typeTimeoutMs</a></li><li><a href="global.html#unlistenExit">unlistenExit</a></li></ul>
     
 </nav>
 
@@ -63,14 +63,31 @@ import bkLinux from './backend/bkLinux.mjs'
 import bkWin from './backend/bkWin.mjs'
 import ChromeManager from './chromeManager.mjs'
 import genGate from './genGate.mjs'
+import createPluginLink from './pluginLink.mjs'
+import createPluginManager from './pluginManager.mjs'
+import { PATH } from './plugin/core/protocol.js'
 import genRouteFactory from './routeFactory.mjs'
 import * as S from './schemas.mjs'
-import { checkOpt, resolvePort, resolveUserData, resolveSecurity, describeSecurity, persistToken } from './security.mjs'
+import { ENV_NAMES, checkOpt, resolvePort, resolveUserData, resolveDriver, resolveSecurity, describeSecurity, persistToken } from './security.mjs'
 import { createAuditLogger, summarizeParams } from './auditLog.mjs'
 
 
 const PAGE_BTN = { 1: 'left', 2: 'middle', 3: 'right' }
 const PAGE_SCROLL_STEP = 100
+
+// 寫出自動產生之權杖；寫不出者沒有人讀得到，等於無法使用：停掉並拒絕啟動
+async function saveToken(server, { file, token, replace, what, optName, envName }) {
+    try {
+        persistToken(file, token, { replace })
+    }
+    catch (err) {
+        await server.stop({ timeout: 3000 }).catch(() => {})
+        const why = err &amp;&amp; err.code === 'EEXIST'
+            ? `the file was created by another process while this one was starting (give each instance its own ${optName}, or restart to read it)`
+            : errTextMasked(err)
+        throw genErr('SCREENCTL_CONFIG', `refusing to start: cannot write generated ${what} to "${file}": ${why}. Set option "${optName}" / env ${envName} to a writable path, or provide a ${what}.`)
+    }
+}
 
 
 /**
@@ -82,6 +99,9 @@ const PAGE_SCROLL_STEP = 100
  * 得於 payload 送 `opt.headless: false`。啟動一律經 w-playwright：命令列恰一個 `--disable-features`
  * （Playwright 預設＋`AutofillAiWalletPrivatePasses`＋`Translate`），避免 Windows 上 Chrome 153 起每次啟動即累計一次錯誤密碼而鎖住帳號；
  * 環境變數 `PWDEBUG`（inspector 模式）、`SELENIUM_REMOTE_URL` 不支援（需啟動 Chrome 之 `/chrome/open` 失敗）；啟動失敗之 `error` 為 w-playwright 之固定詞彙
+ *
+ * 第二種驅動（`driver: 'plugin'`）不啟動 Chrome：使用者於自己之瀏覽器安裝本套件之外掛（`src/exportPlugin.mjs` 匯出資料夾）並按下允許後，同一批 `/chrome/*` 於該分頁執行；
+ * 連線端點為同一埠之 `/plugin`（WebSocket，雙方以配對碼互證，配對碼不傳送）。沒有受控分頁時 `/chrome/open` 回 503 `CHROME_NOT_OPEN`（`retry` 為 `never`），須由使用者允許
  *
  * 零信任設計：caller 可任意 retry / 中斷 / agent swap，server 維持自洽狀態。所有 chrome lifecycle
  * 透過 ChromeManager 序列化；所有操作經由 routeFactory 限制同時執行數與時限；所有 payload 經 Joi 驗證。
@@ -106,6 +126,9 @@ const PAGE_SCROLL_STEP = 100
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件。未給（undefined／null）為全部用預設；給了而非一般物件（陣列、字串、類別實例等）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）
  * @param {Integer} [opt.port=7000] 服務監聽 port（1~65535 之整數，不含 0；數字或十進位數字字串），優先序：env PORT > opt.port > 7000。未給（undefined／null／空白字串）才使用下一個來源；給了而無效即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error，不再改用 7000）
  * @param {String} [opt.fdUserData] Chrome user data 資料夾路徑，優先序：env CHROME_USER_DATA > opt.fdUserData > 當前工作路徑下的 ./user_data；相對路徑以啟動服務當時之工作目錄為準。選項未給（undefined／null）才使用預設；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）。環境變數為空字串或純空白視為未給；環境變數已給時不檢查選項
+ * @param {String} [opt.driver='playwright'] `/chrome/*` 之驅動，優先序：opt.driver > env SCREENCTL_DRIVER > `'playwright'`。`'playwright'` 由本服務啟動 Chrome；`'plugin'` 由使用者之瀏覽器外掛執行，不啟動 Chrome，亦不讀 fdUserData。其他值拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）
+ * @param {String} [opt.pluginToken] 外掛之配對碼（格式同 opt.token，不得與它相同），優先序：opt.pluginToken > env SCREENCTL_PLUGIN_TOKEN > 配對碼檔 > 自動產生（僅迴路位址）。只在 driver 為 `'plugin'` 時讀取
+ * @param {String} [opt.pluginTokenFile] 配對碼檔路徑，優先序：opt.pluginTokenFile > env SCREENCTL_PLUGIN_TOKEN_FILE > `&lt;家目錄>/.w-screenctl/plugin-token-&lt;port>`（host 非預設時為 `plugin-token-&lt;host>-&lt;port>`）。檔案存在即讀取其內容，不存在才產生並寫入：重新啟動後使用者不必重新配對。無效值之處置與檔案權限同 opt.tokenFile。只在 driver 為 `'plugin'` 時讀取
  * @param {String} [opt.host='127.0.0.1'] 監聽位址，優先序：opt.host > env SCREENCTL_HOST > 127.0.0.1。非迴路位址（如 0.0.0.0）且未提供 token 時拒絕啟動
  * @param {String} [opt.token] Bearer token（16~256 個可印字元、不含空白），優先序：opt.token > env SCREENCTL_TOKEN > token 檔 > 自動產生（僅迴路位址）。無法以任何值停用驗證
  * @param {String} [opt.tokenFile] token 檔路徑，優先序：opt.tokenFile > env SCREENCTL_TOKEN_FILE。檔案存在則讀取其內容為 token；不存在（且為迴路位址）則自動產生並寫入該檔；皆未給時寫入 `&lt;家目錄>/.w-screenctl/token-&lt;port>`（host 非預設時為 `token-&lt;host>-&lt;port>`；每次啟動重新產生並以暫存檔原子取代）。選項未給（undefined／null）才往下一個來源找；給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動（丟出 code 為 SCREENCTL_CONFIG 之 Error）；已由 opt.token 或 SCREENCTL_TOKEN 給 token 時不使用也不檢查。明指之檔只新建、不覆寫（啟動期間被他人先建立即拒絕啟動）。權限：POSIX 為 0600，Windows 依資料夾 ACL
@@ -138,13 +161,19 @@ async function WScreenctl(opt = {}) {
     // opt.backend：進階／測試用，以替身取代系統級後端（screenshot、mouse*、keyboard*、getMemoryInfo），測試才不必真的操作桌面
     const backend = get(opt, 'backend', null) || (process.platform === 'win32' ? bkWin : bkLinux)
 
+    // 驅動：選項 > 環境變數 > playwright；其他值拒絕啟動。給了 opt.chromeManager 替身者以替身為準，不建立外掛之連線端點
+    const driver = resolveDriver(get(opt, 'driver', null), process.env[ENV_NAMES.driver])
+    const standIn = get(opt, 'chromeManager', null)
+    const isPlugin = driver === 'plugin' &amp;&amp; !standIn
+
     // Chrome user data 資料夾：env CHROME_USER_DATA > opt.fdUserData > ./user_data；選項給了而無效即以 SCREENCTL_CONFIG 拒絕啟動（寫入目標，不靜默改用預設）
     // 相對路徑於啟動當下定案（UDD-03）：開啟 Chrome 時才使用，其間行程之工作目錄可能已切換；/chrome/open 之 userData 為相對路徑者亦以啟動當時之工作目錄 cwdStart 為準
     const cwdStart = fsGetAbsPath('.')
-    const fdUserData = fsGetAbsPath(resolveUserData(get(opt, 'fdUserData', null), process.env.CHROME_USER_DATA))
+    // 外掛驅動不啟動 Chrome，不讀此設定
+    const fdUserData = driver === 'plugin' ? '' : fsGetAbsPath(resolveUserData(get(opt, 'fdUserData', null), process.env.CHROME_USER_DATA))
 
     // 安全設定須在綁 port 之前解析：設定有誤或不安全（例：綁非迴路位址卻無 token）即拒絕啟動
-    const sec = resolveSecurity(opt, process.env, { port })
+    const sec = resolveSecurity(opt, process.env, { port, driver: isPlugin ? 'plugin' : 'playwright' })
 
     // 名額與紀錄之選項：給了而無效者改用預設，不拒絕啟動
     const rd = getOptReader('w-screenctl', opt)
@@ -156,14 +185,21 @@ async function WScreenctl(opt = {}) {
 
     const gate = genGate(sec, { logDetail, funLog })
 
+    // 操作紀錄之寫入器；寫入之時機見下方。redact：目前的 token 全文，寫檔前自整行清除（不論它經由哪個載體進到紀錄項）
+    const audit = sec.audit.enabled ? createAuditLogger({ ...sec.audit, redact: [sec.token, ...(sec.plugin ? [sec.plugin.token] : [])] }) : null
+    const record = (event, o) => audit &amp;&amp; audit.recordPlugin(event, o)
+
     // opt.chromeManager：進階／測試用，以替身取代 Chrome 管理器（isOpen、snapshot、withPage、open、close、shutdown），測試才不必啟動 Chrome
-    const chromeManager = get(opt, 'chromeManager', null) || new ChromeManager({ logDetail, funLog })
+    const pluginLink = isPlugin ? createPluginLink({ token: sec.plugin.token, record }) : null
+    const genManager = () => (isPlugin ? createPluginManager({ link: pluginLink, record, logDetail, funLog }) : new ChromeManager({ logDetail, funLog }))
+    const chromeManager = standIn || genManager()
 
     // ── Hapi 伺服器 ──────────────────────────────────────────
 
     const server = Hapi.server({
         port,
         host: sec.host,
+        ...(pluginLink ? { listener: pluginLink.listener, autoListen: true } : {}),
         // 來源位址於請求建立時即取下：Host 格式不合者由 hapi 在所有 onRequest 擴充之前即擋下（下方之 auditIp 執行不到），
         // 該類請求之操作紀錄仍須記得來源位址（客戶端中途斷線後 socket 位址即不可得）
         info: { remote: true },
@@ -179,8 +215,6 @@ async function WScreenctl(opt = {}) {
 
     // 操作紀錄：onPreHandler（驗證之後）取不含機敏內容之參數摘要；response 事件（涵蓋被關卡拒絕之請求）寫一行 JSONL。
     // 紀錄器內任何失敗都不丟出（不得影響請求）
-    // redact：目前的 token 全文，寫檔前自整行清除（不論它經由哪個載體進到紀錄項）
-    const audit = sec.audit.enabled ? createAuditLogger({ ...sec.audit, redact: [sec.token] }) : null
     if (audit) {
         // 來源位址須在請求一開始就取下（須先於 gate.attach 註冊，否則被關卡拒絕之請求不會執行到）：客戶端中途斷線後 socket 位址即不可得
         server.ext('onRequest', (request, h) => {
@@ -417,6 +451,16 @@ async function WScreenctl(opt = {}) {
         }
     }))
 
+    // 外掛之連線端點：升級之請求由連線端點接手，並以本路由經關卡判定 Host（見 pluginLink.mjs）；直接呼叫者回 426
+    if (pluginLink) {
+        gate.route(genRoute('GET', PATH, 'public', (request, h) => {
+            if (request.app.isUpgrade === true) return h.response().code(204)
+            throw gate.genFail('UPGRADE_REQUIRED', 426, 'this path is for the browser extension (WebSocket)')
+        }))
+        pluginLink.attach(server)
+        server.ext('onPreStop', pluginLink.stop)
+    }
+
     server.app.gate = { route: gate.route, table: gate.table }
 
     await server.start()
@@ -424,17 +468,10 @@ async function WScreenctl(opt = {}) {
     // 自動產生之 token 須在 server 啟動成功（確認 port 無他人占用）後才寫檔，
     // 否則第二個實例因 port 衝突而啟動失敗時，會把執行中實例所用之 token 檔覆寫掉
     if (sec.persist) {
-        try {
-            persistToken(sec.tokenFile, sec.token, { replace: sec.persistReplace })
-        }
-        catch (err) {
-            // 沒有人讀得到 token 的伺服器等於無法使用：停掉並拒絕啟動
-            await server.stop({ timeout: 3000 }).catch(() => {})
-            const why = err &amp;&amp; err.code === 'EEXIST'
-                ? 'the file was created by another process while this one was starting (give each instance its own tokenFile, or restart to read it)'
-                : errTextMasked(err)
-            throw genErr('SCREENCTL_CONFIG', `refusing to start: cannot write generated token to "${sec.tokenFile}": ${why}. Set option "tokenFile" / env SCREENCTL_TOKEN_FILE to a writable path, or provide a token.`)
-        }
+        await saveToken(server, { file: sec.tokenFile, token: sec.token, replace: sec.persistReplace, what: 'token', optName: 'tokenFile', envName: ENV_NAMES.tokenFile })
+    }
+    if (sec.plugin &amp;&amp; sec.plugin.persist) { // 只在檔案不存在時才產生，故一律不覆寫
+        await saveToken(server, { file: sec.plugin.file, token: sec.plugin.token, replace: false, what: 'plugin token', optName: 'pluginTokenFile', envName: ENV_NAMES.pluginTokenFile })
     }
 
     // token 全文不輸出（log 可能被收集）；只告知來源與 token 檔位置
@@ -449,6 +486,7 @@ async function WScreenctl(opt = {}) {
         audit: { ...sec.audit },
         allowedOrigins: [...sec.allowedOrigins],
         allowedHosts: [...sec.allowedHosts],
+        ...(sec.plugin ? { driver, pluginTokenFile: sec.plugin.file } : {}),
     }
     console.log(`running at ${server.info.uri} (platform=${process.platform})`)
     const { info, warn } = describeSecurity(sec)
@@ -509,7 +547,7 @@ export default WScreenctl
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Jan 01 2027 22:14:02 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Jan 03 2027 01:55:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

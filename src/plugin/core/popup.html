@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>w-screenctl</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <img src="icons/icon-32.png" alt="" width="20" height="20">
+  <h1 data-text="appName"></h1>
+</header>
+
+<section id="status" aria-live="polite">
+  <p id="phase"><span id="dot"></span><strong id="phaseText"></strong></p>
+  <p id="tabTitle" hidden></p>
+  <p id="error" role="alert" hidden></p>
+</section>
+
+<form id="form" novalidate>
+  <label for="server" data-text="labelServer"></label>
+  <input id="server" type="text" inputmode="url" autocomplete="off" spellcheck="false">
+  <p id="plain" class="note warn" data-text="warnPlain" hidden></p>
+
+  <label for="token" data-text="labelToken"></label>
+  <input id="token" type="password" autocomplete="off" spellcheck="false">
+
+  <label class="check"><input id="evaluate" type="checkbox"><span data-text="labelEvaluate"></span></label>
+
+  <p class="note" data-text="warnAllow"></p>
+  <button id="allow" type="submit" data-text="buttonAllow"></button>
+  <button id="stop" type="button" data-text="buttonStop"></button>
+  <p class="note" data-text="noteDialogs"></p>
+</form>
+
+<script type="module" src="popup.js"></script>
+</body>
+</html>

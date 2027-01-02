@@ -8,6 +8,7 @@
 |---|---|
 | `experience_security.md` | 〈預設安全化〉、〈操作紀錄與系統級開關〉、〈升 @hapi/hapi 21.4.13:Host 先行驗證之調適〉(SEC-14)、〈請求改由關卡負責、失敗分類、名額與時限〉(rulebook_server) |
 | `experience_browser.md` | 〈改經 w-playwright 啟動 Chrome〉(PW-xx)、〈預設全套不開有頭／安裝版瀏覽器、不外連〉(PW-06)、〈失敗種類鍵與 user data 夾〉(BKL-01、UDD-01、UDD-02)、〈案失敗後起了安裝版 Chrome〉(PW-07) |
+| `experience_plugin.md` | 外掛驅動:瀏覽器之實際行為、設計時踩到之處、測試之作法(PLG-xx) |
 
 分冊依主題:新增之節寫入所屬分冊,不屬任一分冊者寫入本檔.
 

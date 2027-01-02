@@ -130,6 +130,25 @@ export function redactKeys(keys) {
 }
 
 
+// 外掛驅動之事件與其代碼：不在表上者不記
+const PLUGIN_EVENTS = new Set(['upgrade', 'pair', 'grant', 'end'])
+
+/**
+ * 外掛驅動之一筆事件紀錄：只有種類、來源位址、成敗與代碼，不含網址與標題
+ *
+ * @param {String} event `upgrade`（被拒之連線）、`pair`（配對）、`grant`（使用者允許）、`end`（控制結束）
+ * @param {Object} o
+ * @param {String} o.ip 來源位址
+ * @param {Boolean} o.ok 是否成功
+ * @param {String} [o.code] 原因，大寫代碼
+ * @returns {Object|null} 種類不在表上者為 null
+ */
+export function buildPluginEntry(event, { ip, ok, code }) {
+    if (!PLUGIN_EVENTS.has(event)) return null
+    return { ts: new Date().toISOString(), event: `plugin.${event}`, ip: normIp(ip), ok, ...(/^[A-Z_]{1,40}$/.test(code) ? { code } : {}) }
+}
+
+
 // ── 參數摘要登錄表：key＝`METHOD path`；新增路由必須在此登錄（api-audit 測試會比對路由表），未登錄者預設不記任何參數 ──
 
 const sumMouseClick = (p) => pickPrim(p, ['x', 'y', 'button'])
@@ -314,7 +333,7 @@ function getOutcome(kind, status, gate, opResult) {
  * @param {Object} [deps.fsApi=fs] 檔案系統實作（測試注入故障用）
  * @param {Function} [deps.warn] 警告輸出，預設 console.warn
  * @param {String} [deps.platform=process.platform] 平台（決定是否收緊既有檔案權限）
- * @returns {{file: String, write: Function, record: Function}}
+ * @returns {{file: String, write: Function, record: Function, recordPlugin: Function}}
  */
 export function createAuditLogger(cfg, deps = {}) {
     const fsApi = deps.fsApi || fs
@@ -485,5 +504,11 @@ export function createAuditLogger(cfg, deps = {}) {
         }
     }
 
-    return { file, write, record }
+    // 外掛驅動之事件（不經 HTTP 路由，故不在 record 內）
+    const recordPlugin = (event, o) => {
+        const e = buildPluginEntry(event, o)
+        if (e) write(e)
+    }
+
+    return { file, write, record, recordPlugin }
 }

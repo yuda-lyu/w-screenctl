@@ -35,7 +35,7 @@ const RE_NET = /^page\.goto: (net::ERR_[A-Z0-9_]+)(?=\s|$)/
 // 本套件自己之逾時文字（wsemi pmTimeout）：`<名稱> timeout[<N>ms]`，名稱皆為程式常數
 const RE_OWN_TIMEOUT = /^[A-Za-z./-]{1,60} timeout\[\d+ms\]$/
 
-// 本套件自己拋出之固定失敗，依 code 查表：名額（src/util/genLane.mjs）與關閉 Chrome（src/chromeManager.mjs）
+// 本套件自己拋出之固定失敗，依 code 查表：名額（src/util/genLane.mjs）、關閉 Chrome（src/chromeManager.mjs）、外掛驅動（src/pluginManager.mjs）
 // E_LANE_LEFT 沒有人會收到回覆；狀態碼不用 5xx：請求結束後才拋出之 5xx 會被當成伺服器端之問題而寫主控台
 const OWN_INFOS = {
     E_LANE_BUSY: { code: 'BUSY', status: 503, retry: 'after_1s', error: 'too many operations are waiting' },
@@ -43,6 +43,15 @@ const OWN_INFOS = {
     E_LANE_STOP: { code: 'STOPPING', status: 503, retry: 'after_1s', error: 'the server is stopping' },
     E_LANE_LEFT: { code: 'ABORTED', status: 499, retry: 'never', error: 'the caller left before the operation started' },
     E_CLOSE_FAILED: { code: 'CLOSE_FAILED', status: 500, retry: 'never', error: 'failed to close chrome' },
+    E_PLUGIN_NO_TAB: { code: 'CHROME_NOT_OPEN', status: 503, retry: 'never', error: 'no browser tab is allowed: the user must open the w-screenctl extension in the browser and press "Allow control of this tab"' },
+    E_PLUGIN_BREAK: { code: 'CHROME_NOT_OPEN', status: 503, retry: 'after_1s', error: 'the browser extension is disconnected' },
+    E_PLUGIN_EVALUATE: { code: 'EVALUATE_DISABLED', status: 403, retry: 'never', error: 'forbidden: the user must tick "Allow running code" in the browser extension' },
+    E_PLUGIN_URL: { code: 'UNKNOWN', status: 500, retry: 'never', error: 'the browser extension does not open this kind of address' },
+    E_PLUGIN_UNSAVED: { code: 'UNKNOWN', status: 500, retry: 'never', error: 'the page has unsaved changes made before control was allowed; it was not left' },
+    E_PLUGIN_DIALOG: { code: 'UNKNOWN', status: 500, retry: 'never', error: 'a dialog opened by the user is waiting for an answer in the controlled tab' },
+    E_PLUGIN_TOO_LARGE: { code: 'UNKNOWN', status: 500, retry: 'never', error: 'the result is too large' },
+    E_PLUGIN_UNREACHABLE: { code: 'UNKNOWN', status: 500, retry: 'never', error: 'this position is inside an embedded frame that cannot be operated' },
+    E_PLUGIN_FAILED: { code: 'UNKNOWN', status: 500, retry: 'never', error: 'the operation failed' },
 }
 
 // 讀取標記：拒絕值可能是原始值，或讀取即拋錯之物件（getter、已撤銷之 Proxy），皆視為沒有
@@ -91,12 +100,13 @@ export default function failInfo(err, { isOpen = true } = {}) {
 /**
  * 執行頁內腳本之失敗，是否為腳本自己之錯誤
  *
- * 名額之失敗、本套件之逾時（code 為 TIMEOUT）與 Chrome 已關閉以外者皆是。腳本可拋出名為 TimeoutError 或含任何文字之錯誤，故不看 name 與其餘文字
+ * 本套件自己之失敗（OWN_INFOS）、本套件之逾時（code 為 TIMEOUT）與 Chrome 已關閉以外者皆是。腳本可拋出名為 TimeoutError 或含任何文字之錯誤，故不看 name 與其餘文字
  *
  * @param {*} err 任意之拒絕值
  * @param {Object} info failInfo 對同一拒絕值之結果
  * @returns {Boolean}
  */
 export function isScriptError(err, info) {
+    if (Object.hasOwn(OWN_INFOS, read(err, 'code'))) return false
     return ['UNKNOWN', 'VALIDATION'].includes(info.code) || (info.code === 'TIMEOUT' && read(err, 'code') !== 'TIMEOUT')
 }

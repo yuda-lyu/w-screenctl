@@ -1,6 +1,6 @@
 # 現況(state)
 
-只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(各分冊見其索引);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2027-01-01.`package.json` 版本 1.0.115;相依 `@hapi/hapi` ^21.4.15、`joi` ^18.3.2、`w-mousekey` ^1.0.129、`w-playwright` ^1.0.23、`w-serv-gate` ^1.0.8、`wsemi` ^1.9.136;**不依賴 `playwright`**.標[晚於 <版號>]者為該版之後之改動.
+只記現況、不寫過程(過程見 `sgud/exp/experience.md`);藍圖見 `sgud/rule/rulebook.md`(各分冊見其索引);歷輪之驗證紀錄見 `state_rounds_20261224.md`.最後更新:2027-01-03.`package.json` 版本 1.0.116;相依 `@hapi/hapi` ^21.4.15、`joi` ^18.3.2、`w-mousekey` ^1.0.129、`w-playwright` ^1.0.23、`w-serv-gate` ^1.0.8、`ws` ^8.23.4、`wsemi` ^1.9.138;**不依賴 `playwright`**.標[晚於 <版號>]者為該版之後之改動.
 
 ## 功能狀態
 
@@ -13,6 +13,7 @@
 | 各操作之整體時限,到期 504;頁面拖曳與組合鍵於失敗或到期時補做放開(組合鍵依所送之 `keys` 逐鍵放開) | 完成[晚於 1.0.107] | LIMIT-01 | `unit-genLane`、`unit-splitKeys`、`api-lanes`、`unit-bkLinux` | 到期只表示不再等待,已送出之動作無法收回;系統級操作由外部程式執行,`w-mousekey` 未給時限,本套件無法終止它;系統級之拖曳與組合鍵無從補做放開;組合鍵之補做放開,自動測試以等價之記錄替身驗;另以 playwright-core 之鍵盤類別(不起瀏覽器)核對過一次,現行之逐鍵放開未以真瀏覽器實測 |
 | Chrome 啟動經 w-playwright(唯一啟動點 `chromeManager._launch` → `wpw.launchChromiumPersistent`;命令列恰一個 `--disable-features`=Playwright 預設＋`AutofillAiWalletPrivatePasses`＋`Translate`;錯誤為 w-playwright 固定詞彙) | 完成(2026-11-13,pm-sc;含外審 terra 修正);以替身、headless shell 與副本建置之 dist 冒煙驗證接線,**真 Chrome(有頭)未驗** | PW-01～PW-05 | `unit-chromeLaunch`(16)、`api-chromeLaunch`(7,其一真啟動 headless shell);`momo.e2e`(`before` 起一次、`after` 以 `ChromeManager.shutdown` 關閉、Windows 錯誤密碼次數前後比對;未跑) | 待主控於守門監看下以 `WSCREENCTL_E2E_REAL=1` 跑 `momo.e2e`(真 Chrome 有頭,增量須 0);`E_PW_VERSION`、`E_LOGON_GUARD`、本套件 20 秒期限三格未測;登入守門佇列與本套件期限之交錯為已知限制(帳本 PW-03);`momo.e2e` 檔名未依 `e2e-` 前綴、預設埠 8080(既有,未改);`api-chromeLaunch` PW-04 於全套並行時偶發紅(2026-12-29,7 次中 1 次;單檔連跑 10 次為 0):真啟動逾 10 秒,而測試用戶端只等 10 秒、本套件之啟動時限為 20 秒 |
 | 預設全套不開有頭／安裝版瀏覽器、不外連 | 完成(2026-12-04,sc859):`momo.e2e` 改 `WSCREENCTL_E2E_REAL=1` 明示開啟;`chromeManager` 之 shutdown 案裝替身;驗證工具 `test/tools/launchGuard.mjs`(攔截＋紀錄＋彙總)與 `launchGuardSelftest.mjs`(預設測試不載入).案失敗、逾時或提前結束後仍在跑之流程亦不會走到真的啟動器:測試一律掛 `test/tools/denyBrowser.mjs` 之底層替身,整個行程不卸除 | PW-05、PW-06、PW-07 | `momo.e2e`、`chromeManager`、`unit-denyBrowser` | 守門只攔 node 行程所起之子行程與連線(瀏覽器自身以 host-resolver-rules 與 net-log 處理);守門非預設掛載,新增測試後須照 PW-06 之指令再驗一次 |
+| 外掛驅動(`driver: 'plugin'`):使用者在自己之瀏覽器安裝外掛並按下允許後,同一套 `/chrome/*` 由外掛操作該分頁;連線端點 `GET /plugin`,配對碼互證,一次一個分頁,中斷 60 秒內續行;外掛由 `exportPlugin`(`w-screenctl/src/exportPlugin.mjs`)或 `g.mjs --export-plugin` 匯出 | 完成[晚於 1.0.116;`driver` 未給者行為不變,只有 `GET /chrome` 多 `driver` 鍵];外掛殼只有 Chromium 系(Chrome、Edge) | PLG-01～PLG-12、SEC-16、AUD-10 | `unit-pluginProtocol`、`unit-pluginPage`、`unit-pluginManager`、`unit-pluginExport`、`unit-pluginControl`、`unit-pluginDriver`、`api-plugin`;容器內:`e2e-plugin` 與 `test/tools/` 之四支實測腳本 | Firefox 之外掛殼未做(核心以假殼驗過不依賴 `chrome.debugger`);只在容器之 Chromium 156 驗過,真 Chrome、Edge 與未封裝載入之實際步驟未驗;macOS 之編輯快捷鍵只與 playwright-core 之對照表比對,未實測;426 沒有附 `Upgrade` 標頭(回饋 #34) |
 | 系統級 `/screenshot`、`/mouse/*`、`/keyboard/*`(Windows: w-mousekey/AHK;Linux: xdotool+ImageMagick) | 完成;維持開啟,受 token 保護.`/keyboard/key` 之鍵名於進後端之前判定,兩平台同一份,不認得者 400 `VALIDATION`[晚於 1.0.111;破壞性] | SEC-07、KEY-02 | `keyAlias`、`unit-bkWin`、`api-failures`;關卡由 `api-security`、`api-permissions` 驗(替身,不實際操作桌面) | 真實鍵鼠之實際動作未測;Windows 之 `/keyboard/type` 對 `\r\n` 送出幾次 Enter 由 AHK 決定,未實測(只驗整段原樣交給 w-mousekey) |
 | 預設只綁本機 | 完成 | SEC-01 | `unit-security`、`api-security` R01、`api-security-g` | — |
 | Bearer token(定時比較,由 w-serv-gate 負責)、`/health` 免 token、未註冊路徑 | 完成 | SEC-02/03、GATE-01 | `api-security` R02~R04、`api-permissions` P1～P4 | 未註冊路徑與預檢走 Hapi 特殊路由,無 token 時回 404 而非 401(無 handler 執行,已鎖定於測試) |
@@ -40,6 +41,14 @@
 | 計時器相關測試(事件同步;2026-10-30 tm-screenctl) | 完成:`api-audit`(32 個 sleep／輪詢站點→0)、`api-security-g`(`waitUp` 競爭子行程 exit、稽核落檔改 `fs.watch`、否定窗改後續請求界定)、`chromeManager`(queue 閘門、`_withDeadline` 補清計時器斷言)、`momo.e2e`(`sleep(5000)`→`readyState` 與截圖非空白之條件式重試);負載試驗工具 `test/tools/loadTrial.mjs`、`loadPreload.mjs`(整份複製自 wsemi 1.9.33 `test/tools/`,與 wsemi 版位元組全等,環境變數 `WSEMI_LT_*`,不退出失敗鍵 `(mocha did not exit)`,`--run-max` 預設 900 秒;已以本套件用法實跑);測試輔助 `respTap.mjs`、`fileWait.mjs` | TM-01~TM-08 | `api-audit`、`api-security-g`、`chromeManager`、`momo.e2e` | 沒有新增 `opt.onTrace`(稽核寫入器同步且無計時器,src 零改動);已知限制:計時器遲發之重複寫入僅由「收尾」總量守恆案抓,稽核寫入器若改非同步須先加 src 觀察回調;`momo.e2e` 有頭＋外網(預設略過),不納入負載試驗 |
 
 ## 最近一次驗證
+
+2027-01-03(外掛驅動 `driver: 'plugin'`;晚於 1.0.116;`dist/`、`docs/` 未重建):
+
+- 全套 `npm test`(平行)**1082 passing / 20 pending / 0 failing**;新增之 pending 為預設略過之 `e2e-plugin`(須 `WSCREENCTL_E2E_PLUGIN=1`,只在容器內跑).
+- `playwright` 驅動改前改後逐列對拍(設定、請求、操作紀錄、主控台共 2,203 列):只有 `GET /chrome` 多 `driver` 鍵.
+- 容器(Chromium 156,不連外):完整路徑 12 案、狀態轉換 51 項、12 種螢幕與頁面縮放、兩種驅動 399 步(已知不同 27;4 次中 3 次其他 0,1 次只差導頁失敗後之 `url`,成因見 README 之回覆欄位表).
+- 變異(改動行,依種子抽樣 1,043 項):存活者逐項補案或附等價之證據;其中既有原始碼 27 項指到對應之案而未重跑確認.背景程式與彈出頁只由容器測試涵蓋.
+- 未驗:真的 Chrome、Edge(含未封裝載入之步驟),macOS 之編輯快捷鍵,Firefox 之外掛殼(未做).
 
 2027-01-01(相對之 `fdUserData`／`CHROME_USER_DATA` 於呼叫當時轉為絕對路徑;晚於 1.0.115;`dist/`、`docs/` 未重建):
 

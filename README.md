@@ -13,6 +13,7 @@ An operator for chrome or system in nodejs.
 
 ## 何時用 / 不適用
 - 適用:讓 AI agent 或外部腳本經 HTTP 開啟、操作並截圖本機 Chrome
+- 適用:以同一組 HTTP API 操作使用者自己正在用之 Chrome 或 Edge 之一個分頁(由使用者安裝外掛並允許,見[以外掛操作使用者自己之瀏覽器](#以外掛操作使用者自己之瀏覽器))
 - 適用:以同一組 HTTP API 操控桌面滑鼠、鍵盤與整螢幕截圖(可用 `enableSystem: false` 關閉)
 - 適用:常駐為服務,以 Bearer token 驗證並記錄操作(`auditLog`)
 - 不適用:在自己的 Node.js 程式內直接操控滑鼠鍵盤或做影像比對,請用 `w-mousekey`(僅 Windows)
@@ -20,11 +21,12 @@ An operator for chrome or system in nodejs.
 - 不適用:多分頁或多瀏覽器並行(僅支援單一 Chrome、單一 page)
 
 ## API 一覽
-<!-- wpt:api:start files=WScreenctl.mjs -->
+<!-- wpt:api:start files=WScreenctl.mjs,exportPlugin.mjs -->
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WScreenctl | [opt], [opt.port], [opt.fdUserData], [opt.host], [opt.token], [opt.tokenFile], [opt.enableEvaluate], [opt.enableSystem], [opt.auditLog], [opt.auditLogFile], [opt.auditLogMaxBytes], [opt.auditLogKeep], [opt.allowedOrigins], [opt.maxConcurrent], [opt.maxQueue], [opt.queueTimeoutMs], [opt.logDetail], [opt.funLog], [opt.debug], [opt.backend], [opt.chromeManager], [opt.allowedHosts] | 啟動 w-screenctl 服務，對外提供 REST API 控制作業系統桌面（滑鼠、鍵盤、截圖）與 Chrome 瀏覽器 |
+| WScreenctl | [opt], [opt.port], [opt.fdUserData], [opt.driver], [opt.pluginToken], [opt.pluginTokenFile], [opt.host], [opt.token], [opt.tokenFile], [opt.enableEvaluate], [opt.enableSystem], [opt.auditLog], [opt.auditLogFile], [opt.auditLogMaxBytes], [opt.auditLogKeep], [opt.allowedOrigins], [opt.maxConcurrent], [opt.maxQueue], [opt.queueTimeoutMs], [opt.logDetail], [opt.funLog], [opt.debug], [opt.backend], [opt.chromeManager], [opt.allowedHosts] | 啟動 w-screenctl 服務，對外提供 REST API 控制作業系統桌面（滑鼠、鍵盤、截圖）與 Chrome 瀏覽器 |
+| exportPlugin | fd, opt, opt.browser, [opt.server], [opt.token] | 匯出瀏覽器外掛之資料夾，供使用者以瀏覽器之「載入未封裝項目」載入（搭配 WScreenctl 之 `driver: 'plugin'`） |
 
 <!-- wpt:api:end -->
 
@@ -39,7 +41,7 @@ npm i w-screenctl
 
 | 平台 | 必裝 | 用途 |
 |---|---|---|
-| 全部 | Google Chrome | `/chrome/*` 經自有套件 `w-playwright` 以 Playwright `channel: 'chrome'` 啟動系統實機 Chrome（須自行安裝；見下方〈瀏覽器之取得與啟動〉） |
+| 全部 | Google Chrome | `/chrome/*` 經自有套件 `w-playwright` 以 Playwright `channel: 'chrome'` 啟動系統實機 Chrome（須自行安裝；見下方〈瀏覽器之取得與啟動〉）。`driver: 'plugin'` 者不需要，改由使用者之瀏覽器執行 |
 | Linux | `xdotool`、`imagemagick` | 系統級 mouse/keyboard、`/screenshot` |
 | Windows | 無額外需求 | `w-mousekey` 已含 AHK 64-bit |
 
@@ -78,7 +80,7 @@ let res = await fetch(`http://127.0.0.1:${server.info.port}/chrome`, {
     headers: { Authorization: `Bearer ${token}` },
 })
 console.log(await res.json())
-// => { state: 'closed' }
+// => { state: 'closed', driver: 'playwright' }
 
 await server.stop({ timeout: 5000 })
 ```
@@ -86,6 +88,12 @@ await server.stop({ timeout: 5000 })
 ## Upgrade Notes
 
 1.0.108 之後的版本起：請求本體之後還有不合語法之內容者，回 400 而服務照常（由 `w-serv-gate` 1.0.2 提供）。使用端不必改。
+
+### Breaking changes（1.0.116 之後的版本起）
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | `GET /chrome` 之回覆為 `state`、`url`、`createdAt`、`lastError` | 另有 `driver`，預設為 `"playwright"` | 以整個物件比對回覆者，加上此鍵；只讀各欄者不必改 |
 
 ### Breaking changes（1.0.115 之後的版本起）
 
@@ -266,7 +274,7 @@ Chrome 之 user data 資料夾由 Chrome 寫入（cookie、登入狀態），給
 
 w-screenctl 啟動後對外提供 REST API，讓外部程式 / AI agent 透過 HTTP 控制：
 - **作業系統桌面**：滑鼠、鍵盤、桌面截圖（Linux 走 xdotool / ImageMagick；Windows 走 w-mousekey / AHK）
-- **Chrome 瀏覽器**：開關、導頁、頁面截圖、執行 JS、頁面內滑鼠鍵盤事件（透過 Playwright；跨平台）
+- **Chrome 瀏覽器**：開關、導頁、頁面截圖、執行 JS、頁面內滑鼠鍵盤事件（透過 Playwright；跨平台）。亦可改為操作使用者自己之瀏覽器，見[以外掛操作使用者自己之瀏覽器](#以外掛操作使用者自己之瀏覽器)
 
 > ⚠ 能呼叫本服務者即擁有該主機之滑鼠、鍵盤與 Chrome 控制權。預設只綁本機並要求 token，請妥善保管 token，細節見[安全預設](#安全預設)。
 
@@ -331,6 +339,9 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | `--no-system` | `enableSystem: false` | 關閉系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`），改回 403 `SYSTEM_DISABLED` 並記錄 |
 | `--no-audit-log` | `auditLog: false` | 不寫操作紀錄（啟動時印警告） |
 | `--audit-log-file <path>` | `auditLogFile` | 操作紀錄檔位置；給空字串即拒絕啟動 |
+| `--driver <name>` | `driver` | `/chrome/*` 之驅動：`playwright`（預設）或 `plugin`；其他值拒絕啟動 |
+| `--plugin-token-file <path>` | `pluginTokenFile` | 外掛之配對碼檔：存在則讀取，不存在則自動產生並寫入；只在 `plugin` 驅動使用。配對碼本身沒有旗標 |
+| `--export-plugin <folder>` | | 匯出外掛之資料夾後即結束，不啟動服務。須一併給 `--browser <name>`（`chrome` 或 `edge`），可給 `--server <url>`（預先填入之伺服器位址） |
 | `--log-detail` | `logDetail: true` | 伺服端紀錄輸出失敗之例外原文；可能含網址、頁面文字與輸入之文字（可能是密碼），只在排查問題時開啟 |
 | `-h`、`--help` | | 顯示用法 |
 
@@ -342,6 +353,9 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 |---|---|---|---|---|
 | Port | `port` | `PORT` | `7000` | 環境變數 > 選項（既有行為）。**給了但不是 1–65535 之整數即拒絕啟動**（`SCREENCTL_CONFIG`，見〈共用函式取代自寫〉）；未給（未設、`null`、空字串或全空白）才用預設 |
 | Chrome user data 目錄 | `fdUserData` | `CHROME_USER_DATA` | 當前工作路徑 `./user_data/`（首次開啟 Chrome 時自動建立） | 環境變數 > 選項（既有行為）。相對路徑以啟動服務當時之工作目錄為準。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已給時不檢查選項 |
+| `/chrome/*` 之驅動 | `driver` | `SCREENCTL_DRIVER` | `'playwright'` | 選項 > 環境變數。`'playwright'` 或 `'plugin'`（見[以外掛操作使用者自己之瀏覽器](#以外掛操作使用者自己之瀏覽器)），其他值拒絕啟動（`SCREENCTL_CONFIG`） |
+| 外掛之配對碼 | `pluginToken` | `SCREENCTL_PLUGIN_TOKEN` | 自動產生（僅迴路位址） | 選項 > 環境變數 > 配對碼檔 > 自動產生。格式同 token，不得與它相同。`driver` 不是 `'plugin'` 者不讀，下一列亦同 |
+| 外掛之配對碼檔 | `pluginTokenFile` | `SCREENCTL_PLUGIN_TOKEN_FILE` | `~/.w-screenctl/plugin-token-<port>` | 選項 > 環境變數。檔案已存在即沿用，不存在才產生並寫入；無效時之處置同 `tokenFile` |
 | 監聽位址 | `host` | `SCREENCTL_HOST` | `127.0.0.1` | 選項 > 環境變數 |
 | Bearer token | `token` | `SCREENCTL_TOKEN` | 自動產生（僅迴路位址） | 選項 > 環境變數 > token 檔 > 自動產生 |
 | token 檔 | `tokenFile` | `SCREENCTL_TOKEN_FILE` | `~/.w-screenctl/token-<port>` | 選項 > 環境變數。**選項給了而無效（非字串、空字串、純空白、含 NUL 字元）即拒絕啟動**（`SCREENCTL_CONFIG`）；選項只有 `undefined`／`null` 視為未給。環境變數為空字串或純空白視為未給；已由 `token` 或 `SCREENCTL_TOKEN` 給 token 時不使用也不檢查 |
@@ -401,6 +415,8 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | 403 | `SYSTEM_DISABLED` | `forbidden: system-level mouse/keyboard/screenshot endpoints are disabled; …`（附開啟之方法） | 呼叫系統級端點（`/screenshot`、`/mouse/*`、`/keyboard/*`）但已以 `enableSystem: false` 關閉（需先通過 token 驗證） |
 | 403 | `UNDECLARED`、`FORBIDDEN` | `forbidden` | 只見於自加之路由：沒有以 `server.app.gate.route` 宣告者；宣告了不認得之權限名稱者 |
 
+`driver: 'plugin'` 者另有：一般請求呼叫 `/plugin` 回 426 `UPGRADE_REQUIRED`；來自瀏覽器外掛以外之連線回 403 `FORBIDDEN_ORIGIN`；等候配對之連線已有 5 條者回 503 `BUSY`。外掛端未勾選「允許執行程式碼」者，`/chrome/evaluate` 亦為 403 `EVALUATE_DISABLED`。
+
 **綁非迴路位址（不建議）**：token 以明文走 HTTP，且不限 `Host` 之名稱（除非設 `allowedHosts`；格式不合或重複之 `Host` 一律 `403` 並記錄）。請改用 SSH 通道或 TLS 反向代理，並以防火牆限制來源。能呼叫者等同取得主機之鍵鼠與 Chrome 控制權（含 `file://` 讀取與有頭 Chrome 之任意操作），請視 token 為主機密碼。
 
 ### 操作紀錄（audit log）
@@ -428,6 +444,21 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 | `origin`／`host` | 僅 `FORBIDDEN_ORIGIN`／`FORBIDDEN_HOST` 時附上，便於追查（請求行之主機與 `Host` 不同者亦為 `FORBIDDEN_HOST`，此時 `host` 為標頭之值）：只記通過語法檢查之值（`origin` 只留 `scheme://host[:port]`，去除帳密、路徑、查詢字串；`host` 為 `host[:port]`），其餘記 `<invalid>` |
 | `params` | 參數摘要（下表）；被拒絕、或驗證失敗（400）的請求不附 |
 
+`driver: 'plugin'` 者另記外掛連線之事件。這些不是 HTTP 請求，只有下列五欄，不含網址與標題：
+
+```jsonl
+{"ts":"2026-10-26T06:31:00.000Z","event":"plugin.pair","ip":"127.0.0.1","ok":true}
+{"ts":"2026-10-26T06:31:04.000Z","event":"plugin.grant","ip":"127.0.0.1","ok":true}
+{"ts":"2026-10-26T06:40:12.000Z","event":"plugin.end","ip":"127.0.0.1","ok":true,"code":"STOPPED"}
+```
+
+| `event` | 記於 | `code` |
+|---|---|---|
+| `plugin.upgrade` | 連線被拒（`Host` 不合者記為一般之 `GET /plugin`） | `FORBIDDEN_ORIGIN`、`BUSY` |
+| `plugin.pair` | 配對成功或失敗 | 失敗者：`PAIRING`（配對碼不符）、`PROTOCOL`（版本不符）、`TIMEOUT`（5 秒內未完成）、`TOO_LARGE`（逾 8 KiB）、`BAD_MESSAGE`、`LEFT`（中途離開） |
+| `plugin.grant` | 使用者按下允許 | 無 |
+| `plugin.end` | 控制結束 | `STOPPED`、`CANCELLED`、`CLOSED`、`CRASHED`、`UNSUPPORTED`、`REPLACED`、`RELEASED`（`DELETE /chrome`）、`LOST`（中斷已久）、`STOPPING` |
+
 **參數摘要只含不敏感的欄位**（由白名單複製，不展開 payload）：
 
 | 端點 | `params` |
@@ -446,7 +477,7 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 
 **一律不記**：token 與 `Authorization` 標頭、請求本體、輸入文字、script 全文、網址的查詢字串／片段／帳密（任何協定，含 `about://user:pw@…`）、`userData` 路徑、回應內容（例如截圖）。新增路由而未登錄摘要時，預設不記任何參數。
 
-**額外的防線**：寫檔前會自整行清除「目前的 token 全文」（含 JSON 跳脫形式，記為 `<redacted>`），不論它經由哪個載體進到紀錄項（例如被誤放進路徑）。已註冊路由記路由樣板；**未註冊路徑**的路徑文字是呼叫端可控字串，超過 24 字元的片段記為 `<long>`，含 `@` 的片段（可能是帳密）記為 `<masked>`，整體截斷 200 字元。
+**額外的防線**：寫檔前會自整行清除「目前的 token 全文」與外掛之配對碼（含 JSON 跳脫形式，記為 `<redacted>`），不論它經由哪個載體進到紀錄項（例如被誤放進路徑）。已註冊路由記路由樣板；**未註冊路徑**的路徑文字是呼叫端可控字串，超過 24 字元的片段記為 `<long>`，含 `@` 的片段（可能是帳密）記為 `<masked>`，整體截斷 200 字元。
 
 **位置、權限、大小**
 
@@ -459,6 +490,112 @@ server.app.gate.table() // 全部路由與其宣告：[{ method, path, vhost, ga
 **關閉**：`auditLog: false`／`SCREENCTL_AUDIT_LOG=0`／`--no-audit-log`；關閉時啟動輸出會印警告。只想限縮能力而非關紀錄，用 `enableSystem: false`／`--no-system`。
 
 **隱私與使用提醒**：紀錄檔含端點、來源 IP、座標、不含查詢字串的網址等操作軌跡，屬使用者本機資料；請勿納入版控或對外分享。它是營運稽核用的紀錄，**不是防竄改紀錄**（能寫該目錄者可改檔）。查看：`tail -f ~/.w-screenctl/audit-7000.jsonl`；PowerShell：`Get-Content "$HOME\.w-screenctl\audit-7000.jsonl" -Wait -Tail 20`；只看被拒絕的：`grep '"denied"' ~/.w-screenctl/audit-7000.jsonl`。
+
+### 以外掛操作使用者自己之瀏覽器
+
+預設由本服務自己啟動一個 Chrome（`driver: 'playwright'`）。改用 `driver: 'plugin'` 者不啟動瀏覽器：使用者在自己之 Chrome 或 Edge 安裝本套件之外掛，於要交出之分頁按下允許後，同一批 `/chrome/*` 指令即在該分頁執行。指令、輸入格式、回覆格式與錯誤代碼不變。
+
+#### 專案端
+
+1. 以外掛驅動啟動服務，啟動輸出會列出配對碼檔之位置（不印內容）：
+
+   ```bash
+   node g.mjs --driver plugin
+   # [security] plugin token file: /home/you/.w-screenctl/plugin-token-7000 (enter its contents in the extension as the pairing code; it is not printed)
+   ```
+
+   程式內呼叫者：`await WScreenctl({ port: 7000, token, driver: 'plugin' })`。配對碼檔已存在者沿用，服務重新啟動後使用者不必重新配對。
+
+2. 匯出外掛資料夾，交給使用者：
+
+   ```bash
+   node g.mjs --export-plugin ./screenctl-plugin --browser chrome --server http://127.0.0.1:7000
+   ```
+
+   要一併填好配對碼者由程式匯出：
+
+   ```js
+   import exportPlugin from 'w-screenctl/src/exportPlugin.mjs'
+
+   let r = await exportPlugin('./screenctl-plugin', { browser: 'chrome', server: 'http://127.0.0.1:7000', token: pairingCode })
+   // => { success: '<資料夾絕對路徑>' } 或 { error: '<原因>' }，不拋錯
+   ```
+
+   | 輸入 | 說明 |
+   |---|---|
+   | `browser` | 必給：`'chrome'` 或 `'edge'`，兩者內容相同 |
+   | `server`、`token` | 可不給；給了則寫入該資料夾之 `config.json`，使用者開啟外掛時已填好。`server` 只收 `http`、`https` 之位址，不含路徑；`token` 為配對碼（不是 API 之 token），寫入後該資料夾須與配對碼同樣保管 |
+   | 資料夾 | 不存在即建立；為先前匯出者即更新；另有其他檔案者拒絕，一個檔案都不寫 |
+
+3. 等使用者允許後照常下指令。沒有受控分頁時，`POST /chrome/open` 回 503 `CHROME_NOT_OPEN`、`retry: "never"`，請使用者按下允許再試；目前狀態由 [`GET /chrome`](#22-查詢-chrome-狀態) 查詢。
+
+#### 使用者端
+
+1. **載入外掛**：
+
+   | 瀏覽器 | 步驟 |
+   |---|---|
+   | Chrome（121 以上） | 開啟 `chrome://extensions` → 打開右上角之「開發人員模式」→ 按「載入未封裝項目」（Load unpacked）→ 選擇收到之資料夾 |
+   | Edge（121 以上） | 開啟 `edge://extensions` → 打開「開發人員模式」（Developer mode）→ 按 Load unpacked（中文介面之名稱依版本而異）→ 選擇收到之資料夾 |
+
+   載入後資料夾須留在原處，瀏覽器每次啟動都從該處讀取。更新時以新匯出者覆蓋同一個資料夾，再於同一頁按該外掛之重新載入。
+
+2. **配對**：點工具列之外掛圖示，填伺服器位址（預設 `http://127.0.0.1:7000`）與配對碼（配對碼檔之內容）。存下後以遮蔽顯示，不必每次填；已由專案端填好者略過。
+
+3. **允許**：切到要交出之分頁，按「允許控制此分頁」。受控期間外掛圖示有標記，瀏覽器上方顯示除錯提示列。要收回時按「停止」，或按提示列之「取消」。
+
+專案端要用 `/chrome/evaluate` 者，使用者另須勾選「允許執行程式碼」（預設不勾）。
+
+#### 與預設驅動之差異
+
+| 項目 | `playwright`（預設） | `plugin` |
+|---|---|---|
+| 操作之對象 | 本服務啟動之 Chrome，登入狀態存於 `fdUserData` | 使用者允許之一個分頁，使用其目前之登入狀態 |
+| `POST /chrome/open` | 沒有開啟即啟動 | 不啟動：有受控分頁者沿用並導頁（`reused: true`），沒有者 503 `CHROME_NOT_OPEN`、`retry: "never"`；連線中斷期間為 `retry: "after_1s"` |
+| `mode: "replace"` | 關掉重開 | 於同一視窗之背景另開一個分頁接手（`reused: false`），不切換使用者正在看之分頁，原分頁不關閉；開不成者原分頁維持受控 |
+| `window`、`viewport`、`userData`、`opt.*`、`fdUserData` | 啟動時採用 | 一律不讀；前四項之格式照樣檢查 |
+| `DELETE /chrome` | 關閉 Chrome | 結束控制，不關使用者之分頁；只關由 `mode: "replace"` 開出者。之後須由使用者重新允許 |
+| `GET /chrome` | `driver: "playwright"` | `driver: "plugin"`，另有 `plugin`（見 [2.2](#22-查詢-chrome-狀態)） |
+| 可開啟之網址 | 依 Chrome | `http:`、`https:`、`about:blank`；`file:` 須由使用者在該外掛之詳細資料頁打開檔案網址之存取。其餘不導頁，控制維持不變 |
+| `/chrome/evaluate` | 服務端開啟即可 | 服務端與外掛兩邊都要開；外掛未開者 403 `EVALUATE_DISABLED` |
+| `/chrome/screenshot` | 像素數依 `deviceScaleFactor` | 寬高等於頁面之 `innerWidth`、`innerHeight`，不受螢幕縮放與頁面縮放影響：圖上之一個像素即座標之一個單位 |
+| 不認得之鍵名 | 400 `VALIDATION`；`Control+<不認得>` 之前半可能已送出 | 400 `VALIDATION`，一個事件都不送出 |
+
+受控分頁在背景，或另一個視窗在前面時，以上操作照常執行，使用者可以繼續看其他分頁。
+
+控制於下列情形結束，`GET /chrome` 轉為 `closed`，`lastError` 說明原因，執行中之操作立即得 503 `CHROME_NOT_OPEN`：使用者按「停止」或「取消」、關閉該分頁、允許另一個分頁或另一個瀏覽器（以最新一次為準）、分頁當掉、經連結或轉址進入不能控制之頁面（如瀏覽器設定頁、擴充功能商店）。
+
+連線中斷時外掛每 5 秒重連一次。60 秒內恢復者接續控制，`createdAt` 不變；中斷當時執行中之操作已失敗，不會自動重送。逾 60 秒，或服務已重新啟動者，須由使用者重新允許。
+
+#### 網頁之提示框
+
+受控期間，網頁之 `alert`、`confirm`、`prompt` 自動取消。離開頁面之確認框依引起者處理：
+
+| 情形 | 處理 |
+|---|---|
+| 由指令引起（如導頁） | 自動接受 |
+| 由指令引起，而該頁面為使用者按下允許時已開著、且有未儲存之內容 | 取消，不離開；該指令回 500 `UNKNOWN`，`error` 說明頁面有未儲存之內容 |
+| 由使用者自己之操作引起 | 留給使用者；其開啟期間之指令立即回 500 `UNKNOWN`，不等到逾時 |
+
+#### 安全
+
+- 外掛只控制使用者按下允許之分頁，與由 `mode: "replace"` 開出者。但允許之後，能呼叫本服務者可在該分頁開啟任何網站，並以使用者目前之登入身分操作，直到使用者按停止。只交給信任之服務。
+- **配對碼不在連線上傳送**：外掛與服務各以配對碼證明自己，任一方不符即關閉。外掛確認對方為已配對之服務之前，不送出任何分頁資訊，也不執行指令；其他程式占用同一個埠時得不到內容。自行指定配對碼者請用隨機字串，且不可與 `token` 相同。
+- 授權只存在瀏覽器執行期間，瀏覽器關閉即失效。位址、配對碼與勾選存於該瀏覽器之設定檔。
+- 外掛自行檢查每一則指令，不符者不執行；只回傳指令之結果、受控分頁目前之網址，以及控制之開始與結束。
+- 外掛要求之權限為 `debugger`（操作分頁）與 `storage`（存上述設定）；不要求讀取全部網站之權限。
+- 服務在另一台電腦而以 `http` 連線時，內容未加密且可能遭竄改，外掛會顯示提醒。請用 SSH 通道或 TLS 反向代理。
+- 連線端點為同一埠之 `/plugin`（WebSocket），只接受來自瀏覽器外掛之連線，與 `allowedOrigins` 無關；`Host` 之檢查與其他端點相同。以一般請求呼叫者回 426 `UPGRADE_REQUIRED`。
+
+#### 限制
+
+- 一次只控制一個分頁。
+- 受控期間之除錯提示列由瀏覽器顯示，無法隱藏。
+- 公司管理之瀏覽器可能以政策禁止載入未封裝之外掛或使用除錯功能，此時不能使用。
+- 無痕視窗須由使用者在該外掛之詳細資料頁允許。
+- 內嵌框架之操作、拖曳與組合鍵已於 Linux 之 Chromium 驗證；macOS 之編輯快捷鍵（如 `Meta+A`）依瀏覽器所在平台處理，沒有實測。
+- 服務端適用 Node.js 24.9 以上。較舊者仍可使用，差別為其他路徑之請求帶 `Upgrade` 標頭時回 404，而不是照一般請求處理。
+- `/mouse/*`、`/keyboard/*`、`/screenshot` 操作的是服務所在電腦之桌面，與本驅動無關；不需要者以 `enableSystem: false` 關閉。
 
 ### 通用約定
 
@@ -505,18 +642,20 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 | `UNAUTHORIZED` | 401 | `never` | 缺 / 錯 Bearer token |
 | `FORBIDDEN_HOST` | 403 | `never` | `Host` 標頭不在白名單、重複、格式不合，或與請求行之主機不同；疑似 DNS rebinding |
 | `FORBIDDEN_ORIGIN` | 403 | `never` | 請求帶 `Origin` 且不在 `allowedOrigins`，即跨站請求 |
-| `EVALUATE_DISABLED` | 403 | `never` | `/chrome/evaluate` 未開啟 |
+| `EVALUATE_DISABLED` | 403 | `never` | `/chrome/evaluate` 未開啟，或使用者沒有在外掛勾選「允許執行程式碼」 |
 | `SYSTEM_DISABLED` | 403 | `never` | 系統級端點已關閉 |
 | `UNDECLARED`、`FORBIDDEN` | 403 | `never` | 自加之路由沒有宣告；宣告了不認得之權限名稱 |
 | `NOT_FOUND` | 404 | `never` | 沒有此路徑，或方法不合 |
 | `BODY_TIMEOUT` | 408 | `never` | 本體沒有在時限內送完；只有其餘部分隨後到齊者才收得到此回應，否則為連線中斷 |
 | `BODY_TOO_LARGE` | 413 | `never` | 本體超過 10 MB；以 chunked 送出者為連線中斷 |
 | `BAD_MEDIA_TYPE` | 415 | `never` | 不支援之 `Content-Type` |
+| `UPGRADE_REQUIRED` | 426 | `never` | 以一般請求呼叫外掛之連線端點 `/plugin`（只在 `driver: 'plugin'`） |
 | `UNKNOWN` | 500 | `never` | 其餘操作失敗；`/chrome/evaluate` 之腳本自己之錯誤 |
 | `BAD_RESPONSE` | 500 | `never` | 結果無法轉為 JSON（如腳本回傳 BigInt） |
 | `CLOSE_FAILED` | 500 | `never` | `DELETE /chrome` 關閉失敗，或逾 35 秒仍未關完；Chrome 可能仍在執行 |
 | `HANDLER_ERROR` | 500 | `never` | 不經名額之路由（`GET /chrome`、`GET /health`、自加之路由）之處理函數拋出錯誤 |
-| `CHROME_NOT_OPEN` | 503 | `after_recovery` | chrome 不是 open（含 caller 操作期間 chromium 死亡） |
+| `CHROME_NOT_OPEN` | 503 | `after_recovery` | chrome 不是 open（含 caller 操作期間 chromium 死亡，或外掛之控制結束） |
+| `CHROME_NOT_OPEN`（`driver: 'plugin'` 之 `POST /chrome/open`） | 503 | `never`；連線中斷期間 `after_1s` | 沒有受控分頁，須由使用者在外掛按下允許；外掛之連線中斷，等它重連 |
 | `BUSY` | 503 | `after_1s` | 等候者已滿，未執行 |
 | `QUEUE_TIMEOUT` | 503 | `after_1s` | 等候逾時，未執行 |
 | `STOPPING` | 503 | `after_1s` | 服務停止中，未執行 |
@@ -528,10 +667,12 @@ AUTH="Authorization: Bearer $(cat ~/.w-screenctl/token-7000)"
 
 | `code` | `error` |
 |---|---|
-| `CHROME_NOT_OPEN` | `chrome is not open` |
+| `CHROME_NOT_OPEN` | `chrome is not open`；外掛驅動之 `/chrome/open`：`no browser tab is allowed: the user must open the w-screenctl extension in the browser and press "Allow control of this tab"`、`the browser extension is disconnected` |
 | `TIMEOUT` | 本套件之時限：`<名稱> timeout[<N>ms]`（如 `evaluate timeout[5000ms]`、`chrome/mouse/drag timeout[10000ms]`、`launchPersistentContext timeout[20000ms]`）；`browser launch timed out`；Linux 後端 `xdotool timeout`、`import timeout`；其餘 `the operation timed out` |
 | `VALIDATION` | 鍵名不認得：`"keys" has an unknown key name`；其餘為 Joi 之訊息（只含欄位名與規則） |
 | `UNKNOWN` | 導頁：`navigation failed: net::ERR_…`；啟動 Chrome：`browser launch failed`、`browser launch hook failed`、`unsupported environment: PWDEBUG`、`unsupported environment: SELENIUM_REMOTE_URL`、`logon guard: …, launch refused`、`playwright-core version does not match w-playwright`、`cannot create user data folder`；Linux 後端：`xdotool failed`、`xdotool unavailable`、`import failed`、`import unavailable`；其餘 `the operation failed` |
+| `UNKNOWN`（外掛驅動） | 導頁失敗同上；`the browser extension does not open this kind of address`、`the page has unsaved changes made before control was allowed; it was not left`、`a dialog opened by the user is waiting for an answer in the controlled tab`、`this position is inside an embedded frame that cannot be operated`、`the result is too large`（逾 48 MiB）、`the operation failed` |
+| `EVALUATE_DISABLED`（外掛未勾選） | `forbidden: the user must tick "Allow running code" in the browser extension` |
 | `UNKNOWN`（`/chrome/evaluate`） | 腳本自己之錯誤為其原文 |
 | `CLOSE_FAILED` | `failed to close chrome` |
 | `BUSY`／`QUEUE_TIMEOUT`／`STOPPING` | `too many operations are waiting`／`the operation did not start in time`／`the server is stopping` |
@@ -594,7 +735,7 @@ caller 可任意 retry / 中斷 / agent swap，server 維持自洽：
 | 路由群組 | Linux | Windows |
 |---|---|---|
 | `/screenshot`, `/mouse/*`, `/keyboard/*`（系統級） | xdotool + ImageMagick | w-mousekey + AHK |
-| `/chrome/*`（含頁面級 mouse/keyboard） | Playwright | Playwright |
+| `/chrome/*`（含頁面級 mouse/keyboard） | Playwright；`driver: 'plugin'` 者為使用者之瀏覽器外掛 | 同左 |
 | `/health` 記憶體 | `free -b` + `ps aux` | `os.totalmem/freemem` + `tasklist` |
 
 ### 兩層控制：系統級 vs 瀏覽器頁面級
@@ -711,6 +852,7 @@ Chrome 的「視窗外框」「頁面邏輯尺寸」「像素密度」是三件*
 |---|---|
 | `ok` | 成功必為 `true`；lifecycle 失敗（launch crash、timeout）才為 `false` |
 | `state` | 操作完之後 chrome 的狀態（成功必為 `open`） |
+| `url` | 分頁目前之網址。`gotoOk: false` 者視瀏覽器換上錯誤頁之早晚，可能仍為前一頁之網址，也可能已是 `chrome-error://chromewebdata/`；導頁成敗以 `gotoOk` 判斷 |
 | `reused` | `true` 代表已有現存 chrome 被沿用（無 mode 或 mode=reuse 都可能） |
 | `gotoOk` | 導頁是否成功（state-first 設計：失敗也算 Chrome 已開） |
 | `gotoError` | gotoOk=false 時的錯誤訊息，為固定文字：`navigation failed: net::ERR_…`、`page.goto timeout[16000ms]`、`the operation timed out`、`the operation failed` 等 |
@@ -763,16 +905,38 @@ curl -H "$AUTH" $HOST/chrome
 
 ```json
 // state === 'open'
-{ "state": "open", "url": "https://example.com", "createdAt": "2026-04-19T..." }
+{ "state": "open", "url": "https://example.com", "createdAt": "2026-04-19T...", "driver": "playwright" }
 
 // state === 'closed'（含一般關閉與 chromium 異常死亡）
-{ "state": "closed" }
+{ "state": "closed", "driver": "playwright" }
 
 // state === 'closed' 且有殘留錯誤訊息（chromium 上次異常結束、啟動或關閉失敗）
-{ "state": "closed", "lastError": "context closed unexpectedly" }
+{ "state": "closed", "lastError": "context closed unexpectedly", "driver": "playwright" }
+
+// driver: 'plugin'，有受控分頁
+{ "state": "open", "url": "https://example.com", "createdAt": "2026-04-19T...", "driver": "plugin", "plugin": { "connected": true, "browser": "chrome", "version": "156.0.8078.159", "input": "native", "evaluate": false } }
+
+// driver: 'plugin'，外掛沒有連線
+{ "state": "closed", "driver": "plugin", "plugin": { "connected": false, "browser": null, "version": null, "input": null, "evaluate": null } }
 ```
 
+`plugin` 之各欄：`connected` 為外掛是否連線中（只在受控期間維持連線），`browser` 為 `chrome`、`edge` 或 `chromium`，`version` 為該瀏覽器之版本，`input` 為輸入之方式（`native` 為瀏覽器自己產生之事件），`evaluate` 為使用者是否勾選「允許執行程式碼」。
+
 `lastError` 為固定文字：`context closed unexpectedly`、`close_failed: <固定文字>`（如 `close_failed: the operation failed`），或啟動失敗之 `error`（見[響應契約](#響應契約)）。主動關閉（`DELETE /chrome`、`mode: "replace"`）期間不會出現 `context closed unexpectedly`。`lastError` 保留到下一次成功開啟，或 `DELETE /chrome` 回 `closed: true`（確定關完，含啟動逾時後才出現之 Chrome，見 2.3）為止；回 `closed: false` 者不清除。其間啟動失敗者改記該次之原因。
+
+`driver: 'plugin'` 之 `lastError` 為控制結束之原因，保留到下一次允許，或 `DELETE /chrome` 回 `closed: true` 為止：
+
+| `lastError` | 原因 |
+|---|---|
+| `control was stopped in the browser extension` | 使用者按「停止」 |
+| `debugging was cancelled in the browser` | 使用者按提示列之「取消」 |
+| `the controlled tab was closed` | 分頁或瀏覽器關閉 |
+| `the controlled tab crashed` | 分頁當掉 |
+| `the controlled tab went to a page that cannot be controlled` | 進入不能控制之頁面 |
+| `the browser extension is disconnected` | 連線中斷；60 秒內恢復者自動接續 |
+| `the server is stopping` | 服務停止中 |
+
+使用者改允許另一個分頁者，受控分頁直接換成該頁，`state` 仍為 `open`，沒有 `lastError`。
 
 caller 可從 state 判斷下一步：
 - `closed` → 打 `/chrome/open` 啟動
@@ -1190,7 +1354,7 @@ curl -H "$AUTH" -X POST $HOST/screenshot \
 
 ### 限制
 
-- 僅支援**單一 Chrome、單一 page**；不支援多 tab 並行、多 context
+- 僅支援**單一 Chrome、單一 page**；不支援多 tab 並行、多 context。外掛驅動之限制見[以外掛操作使用者自己之瀏覽器](#以外掛操作使用者自己之瀏覽器)
 - 同類之輸入一次只執行一個；同時執行數、等候數與時限見[同時執行與等候](#同時執行與等候)。時限為固定值，不能設定
 - 逾時只停止等待，不能中止已送出之動作或外部程式；系統級之拖曳與組合鍵逾時後不補做放開，重送前先確認桌面狀態
 - `/chrome/keyboard/type` 只有英數與常用符號會觸發 `keydown`、`keyup`；其餘字元（如中文）直接輸入，不觸發

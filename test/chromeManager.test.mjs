@@ -29,20 +29,20 @@ describe('ChromeManager', () => {
     it('initial: isOpen=false, snapshot=closed', () => {
         const m = new ChromeManager()
         assert.equal(m.isOpen(), false)
-        assert.deepEqual(m.snapshot(), { state: 'closed' })
+        assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed' })
     })
 
     it('snapshot 帶 lastError 當 closed 且有錯', () => {
         const m = new ChromeManager()
         m.lastError = 'boom'
-        assert.deepEqual(m.snapshot(), { state: 'closed', lastError: 'boom' })
+        assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'closed', lastError: 'boom' })
     })
 
     it('isOpen=true 時 snapshot 回 open + url + createdAt', () => {
         const m = new ChromeManager()
         m.context = fakeCtx({ url: 'http://a' })
         m.createdAt = 't0'
-        assert.deepEqual(m.snapshot(), { state: 'open', url: 'http://a', createdAt: 't0' })
+        assert.deepEqual(m.snapshot(), { driver: 'playwright', state: 'open', url: 'http://a', createdAt: 't0' })
     })
 
     it('context.isClosed()=true → snapshot 回 closed', () => {

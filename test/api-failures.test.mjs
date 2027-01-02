@@ -262,13 +262,13 @@ describe('api-failures：失敗之回覆與紀錄', function() {
                 assert.ok(!c.out.includes(SECRET), label)
                 assert.deepEqual(entries().map((e) => [e.path, e.status, e.ok, e.code]), [['/chrome', 500, false, 'CLOSE_FAILED']], label)
             }
-            assert.deepEqual((await ask({ path: '/chrome' })).json, { state: 'closed', lastError: 'close_failed: the operation failed' })
+            assert.deepEqual((await ask({ path: '/chrome' })).json, { driver: 'playwright', state: 'closed', lastError: 'close_failed: the operation failed' })
 
             onLaunch = () => Promise.reject(new Error(`${SECRET} launch`))
             const l = await H.captureConsole(() => ask({ method: 'POST', path: '/chrome/open', body: {} }))
             assert.deepEqual([l.r.status, l.r.json], [500, fail('UNKNOWN', 'browser launch failed')])
             assert.ok(!l.out.includes(SECRET))
-            assert.deepEqual((await ask({ path: '/chrome' })).json, { state: 'closed', lastError: 'browser launch failed' })
+            assert.deepEqual((await ask({ path: '/chrome' })).json, { driver: 'playwright', state: 'closed', lastError: 'browser launch failed' })
         })
 
         it('CHR-01 Chrome 自行結束後：DELETE /chrome 回 closed:false，GET /chrome 仍有原因；重新開啟並正常關閉後才沒有', async () => {
@@ -277,13 +277,13 @@ describe('api-failures：失敗之回覆與紀錄', function() {
             const del = async () => (await ask({ method: 'DELETE', path: '/chrome' })).json
             await ask({ method: 'POST', path: '/chrome/open', body: {} })
             die()
-            const DEAD = { state: 'closed', lastError: 'context closed unexpectedly' }
+            const DEAD = { driver: 'playwright', state: 'closed', lastError: 'context closed unexpectedly' }
             assert.deepEqual(await get(), DEAD)
             assert.deepEqual(await del(), { ok: true, closed: false, reason: 'closed' })
             assert.deepEqual(await get(), DEAD)
             assert.equal((await ask({ method: 'POST', path: '/chrome/open', body: {} })).json.reused, false)
             assert.deepEqual(await del(), { ok: true, closed: true })
-            assert.deepEqual(await get(), { state: 'closed' })
+            assert.deepEqual(await get(), { driver: 'playwright', state: 'closed' })
         })
     })
 
